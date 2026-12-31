@@ -27,7 +27,7 @@ export class Player {
   rotation = new Quaternion();
   tracked = newTracked(); // latest input, rig space
   lost = [false, false]; // arms that were cut off
-  spawn = SPAWN; // { x, z, radius }
+  spawn = SPAWN; // { x, z, radius }, and perhaps y and the yaw to look along
   zone = 'forest';
   scale = 1;
   fly = null; // velocity of a player who flies; hands hold on to nothing then
@@ -48,7 +48,7 @@ export class Player {
   respawn() {
     const { spawn } = this, a = Math.random() * Math.PI * 2, r = Math.random() * spawn.radius;
     const x = spawn.x + Math.cos(a) * r, z = spawn.z + Math.sin(a) * r;
-    this.loco.head.set(x, (this.zone === 'prison' ? PRISON_Y : groundHeight(x, z)) + BODY_BOTTOM * this.scale + 0.35, z);
+    this.loco.head.set(x, (spawn.y ?? (this.zone === 'prison' ? PRISON_Y : groundHeight(x, z))) + BODY_BOTTOM * this.scale + 0.35, z);
     this.rebase();
   }
 
@@ -57,6 +57,7 @@ export class Player {
     Object.assign(this, { spawn, zone, scale });
     this.loco.scale = this.body.scale = scale;
     this.loco.push = push;
+    if (spawn.yaw !== undefined) this.turn(spawn.yaw - this.yaw - headingOf(this.tracked.head.q));
     this.respawn();
   }
 

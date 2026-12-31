@@ -81,7 +81,7 @@ test('players see each other join, move, change profile and leave', async (t) =>
   await a.until('welcome');
   const b = new Client(port, { room: 'TEST', name: 'Bo', color: -5 });
   const welcome = await b.until('welcome');
-  assert.deepEqual(welcome.players, [{ id: 0, name: 'Ada', color: 0x112233, wear: 1, kills: 0, role: null, kind: null, cuts: [0, 0], dead: false }]);
+  assert.deepEqual(welcome.players, [{ id: 0, name: 'Ada', color: 0x112233, wear: 1, wins: 0, kills: 0, role: null, kind: null, cuts: [0, 0], dead: false }]);
   assert.equal((await a.until('join')).player.name, 'Bo');
   const other = new Client(port, { room: 'OTHER', name: 'Cy' });
   await other.until('welcome');
@@ -98,7 +98,7 @@ test('players see each other join, move, change profile and leave', async (t) =>
   assert.equal((await a.until('profile')).player.name, 'Bobo');
   b.ws.terminate();
   assert.equal((await a.until('leave')).id, 1);
-  assert.ok(!other.messages.some((m) => m.t !== 'welcome'), 'rooms are isolated');
+  assert.ok(!other.messages.some((m) => !['welcome', 'save'].includes(m.t)), 'rooms are isolated');
 
   const base = `http://localhost:${port}`;
   assert.equal((await (await fetch(`${base}/health`)).json()).players, 2);
@@ -431,7 +431,7 @@ test('explosions: grenades after their fuse, rounds on impact, by distance', asy
 test('forms: skins are colors, monsters come first', () => {
   assert.deepEqual([GOLDEN, CRYSTAL, 0xffffff].map(cleanColor), [GOLDEN, CRYSTAL, 0xffffff]);
   assert.equal(cleanColor(CRYSTAL + 1), COLORS[0]);
-  assert.equal(cleanWear(255), 3);
+  assert.equal(cleanWear(255), 7);
   assert.deepEqual([[null, GOLDEN], [null, CRYSTAL], [null, 5], ['boss', GOLDEN]].map(([kind, color]) => bodyOf({ kind, color })), ['golden', 'glass', 'gorilla', 'boss']);
 });
 

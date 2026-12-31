@@ -1,6 +1,7 @@
 import { freshBody } from './combat.js';
+import { Save } from './wins.js';
 import { ROLE_COLORS } from '../shared/modes.js';
-import { POSE_BYTES, POSE_RATE, SPAWN, cleanColor, cleanName, cleanWear, inBounds, readPose } from '../shared/protocol.js';
+import { CROWN, POSE_BYTES, POSE_RATE, SPAWN, cleanColor, cleanName, cleanWear, inBounds, readPose } from '../shared/protocol.js';
 
 const MAX_REACH = 1.7; // arm clamp 1.5 m plus slack
 const MAX_SPEED = 30; // m/s; terminal fall is 25
@@ -44,8 +45,10 @@ export class Player {
   offences = 0;
   offence = '';
 
-  constructor(id, socket, { name, color, wear }) {
+  /** @param profile what the client says about itself; `save`, its wins, comes from the server */
+  constructor(id, socket, { name, color, wear, save = new Save() }) {
     this.id = id;
+    this.save = save;
     this.socket = socket;
     this.lastHead = null;
     this.lastHands = null;
@@ -60,7 +63,7 @@ export class Player {
   setProfile(name, color, wear) {
     this.name = cleanName(name);
     this.ownColor = cleanColor(color);
-    this.wear = cleanWear(wear);
+    this.wear = cleanWear(wear) & (this.save.wins ? ~0 : ~CROWN);
   }
 
   /** Prisoners are orange and cops are blue, whatever they picked. */
@@ -70,8 +73,8 @@ export class Player {
 
 
   get info() {
-    const { id, name, color, wear, kills, role, kind } = this;
-    return { id, name, color, wear, kills, role, kind, cuts: this.body.cuts, dead: this.body.dead };
+    const { id, name, color, wear, kills, role, kind, save: { wins } } = this;
+    return { id, name, color, wear, wins, kills, role, kind, cuts: this.body.cuts, dead: this.body.dead };
   }
 
   /** The server moves this player: nothing else counts until they are there. */

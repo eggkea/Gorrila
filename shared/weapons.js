@@ -1,5 +1,5 @@
+import { aidAt, dealtAt } from './arena.js';
 import { PRISON_HOMES } from './prison.js';
-
 
 // Weapon stats and combat rules shared by the client (feel) and the server (truth).
 // `mesh` is the object name in client/src/assets/weapons.glb. Damage is per bullet, pellet or swing.
@@ -10,6 +10,7 @@ const melee = (mesh, name, damage, interval, blunt = false) => ({ mesh, name, ki
 const heavy = (weapon) => ({ ...weapon, severs: true }); // takes off whatever it passes through
 const bandage = { mesh: 'Bandage', name: 'Band-aid', kind: 'aid', damage: 0, interval: 0, pellets: 1, range: 2.6 };
 const grenade = { mesh: 'Grenade', name: 'Grenade', kind: 'bomb', damage: 0, interval: 0, pellets: 1, range: 2.6 };
+const fireSword = { ...melee('FireSword', 'Fire Sword', 1e6, 400), fire: true }; // whoever it touches goes up in flames; only in the arena
 
 export const WEAPONS = [
   gun('AK47', 'AK-47', 'auto', 27, 105, 0.018),
@@ -48,6 +49,7 @@ export const WEAPONS = [
   // The ones above wait around the stump, the ones below lie on tables.
   ...Array(8).fill(bandage),
   ...Array(6).fill(grenade),
+  ...Array(10).fill(fireSword), // everybody in the room may have won one
 ];
 
 /** Capuchins within `radius` of an explosion are torn apart; further out, up to `reach`, it hurts and throws them. */
@@ -100,7 +102,12 @@ const PRISON = WEAPONS.map(({ mesh }) => {
   const at = issued[mesh]?.shift();
   return at ? { x: at[0], y: at[1], z: at[2], flat: true, angle: 0.4 } : null;
 });
-/** Where weapon `index` waits on a map, or null if it is not in use there. */
-export const homeOf = (zone, index) => (zone === 'prison' ? PRISON : HOMES)[index];
+/** Where weapon `index` waits on a map, or nothing if it is not in use there. `deal`: what the arena's boxes got. */
+export function homeOf(zone, index, deal) {
+  if (zone !== 'arena') return (zone === 'prison' ? PRISON : HOMES)[index];
+  if (WEAPONS[index].kind === 'aid') return aidAt(index - WEAPONS.indexOf(bandage));
+  const dealt = deal?.find(([w]) => w === index);
+  return dealt && dealtAt(dealt);
+}
 export const PLINTHS = HOMES.filter((h) => !h.flat);
 export const weaponIndex = (mesh) => WEAPONS.findIndex((w) => w.mesh === mesh);

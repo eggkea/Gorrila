@@ -1,5 +1,5 @@
 import { Quaternion, Vector3 } from 'three';
-import { FIST, FLAT } from './hands.js';
+import { FIST, flat } from './hands.js';
 
 export const newTracked = () => ({
   head: { p: new Vector3(0, 1.6, 0), q: new Quaternion() },
@@ -34,14 +34,15 @@ export class VRInput {
       const ray = source && frame.getPose(source.targetRaySpace, space);
       hand.ray = ray ? copyPose(ray.transform, this.#rays[side]) : null;
       if (pose) {
-        // Hands point exactly where the controller points; its grip is tilted, by a different angle on every headset.
-        // Bare hands really are where they are. `full` hands (the game says which) are fists around a weapon.
+        // Hands point exactly where the controller points. Its grip leans 45 degrees away from that, which is outward
+        // once the palm is down. `full` hands (the game says which) are fists around a weapon.
         copyPose(pose.transform, hand);
         hand.grip.copy(hand.q);
-        const straight = hand.ray && !source.hand;
+        // Bare hands really are where they are. `source.hand` cannot tell: headsets may track the hand on a controller too.
+        const straight = hand.ray && !source.profiles.some((name) => name.includes('hand'));
         if (straight) hand.fist.multiplyQuaternions(hand.ray.q, FIST);
         else hand.fist.copy(hand.grip);
-        if (straight && !hand.full) hand.q.multiplyQuaternions(hand.ray.q, FLAT[side]);
+        if (straight && !hand.full) flat(hand.q, hand.ray.q, side, tracked.head.q);
         else hand.q.copy(hand.fist);
       }
 

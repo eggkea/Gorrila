@@ -2,7 +2,9 @@ import { Color, ImageLoader } from 'three';
 import crystalImage from '../assets/crystal.jpg?url';
 import grinnerImage from '../assets/grinner.jpg?url';
 import bossImage from '../assets/boss.jpg?url';
+import { ARENA_Y } from '../../../shared/arena.js';
 import { MODES, MONSTERS } from '../../../shared/modes.js';
+import { PRISON_Y } from '../../../shared/prison.js';
 import { Board } from '../ui/Board.js';
 import { SKY } from './World.js';
 
@@ -21,6 +23,7 @@ const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) 
 export class Round {
   state = { mode: 'free', phase: 'lobby', zone: 'forest', night: false, left: 0, monster: null };
   #until = 0;
+  #armedAt = 0; // when the arena's fight starts
   #light = { ...DAY, sky: DAY.sky.clone() };
   #shown = -1;
 
@@ -42,6 +45,7 @@ export class Round {
   onState(state) {
     this.state = state;
     this.#until = state.left ? performance.now() + state.left : 0;
+    this.#armedAt = performance.now() + (state.arming ?? 0);
     const chosen = state.phase === 'choose' && state.monster.id === this.game.network.id;
     if (chosen && !this.choice.visible) this.#open();
     this.choice.visible = chosen;
@@ -53,10 +57,16 @@ export class Round {
 
   /** One line for the view: what is going on and how long it lasts. */
   get line() {
-    const { mode, phase, monster, night } = this.state, { game } = this;
+    const { state, game } = this, { mode, phase, monster, night } = state;
     if (mode === 'free') return '';
     if (phase === 'lobby') return this.#until ? `${this.rules.name}  starts in ${Math.ceil(this.left / 1000)}` : `${this.rules.name}  needs ${this.rules.players} players`;
     if (phase === 'choose') return monster.id === game.network.id ? `Pick your monster  ${Math.ceil(this.left / 1000)}` : `A monster is being chosen  ${Math.ceil(this.left / 1000)}`;
+    if (state.zone === 'arena') {
+      const arming = Math.ceil((this.#armedAt - performance.now()) / 1000), left = `${clock(this.left)}  ${state.alive} left`;
+      if (state.over) return '';
+      if (arming > 0) return game.role === 'fighter' ? `Take your weapons! Fight starts in ${arming}` : `Fight starts in ${arming}`;
+      return game.role === 'fighter' ? left : `${left}  You are watching`;
+    }
     if (monster) {
       const { name, ability } = MONSTERS[monster.kind];
       const mine = monster.id === game.network.id ? `  ${game.claws.readyAt > performance.now() ? `${ability} in ${Math.ceil((game.claws.readyAt - performance.now()) / 1000)}` : `${ability} ready`}` : '';
@@ -135,7 +145,8 @@ export class Round {
     game.hemisphere.intensity = l.hemisphere;
     game.sun.intensity = l.sun;
     game.view.forest.visible = state.zone === 'forest';
-    game.view.prison.visible = !game.view.forest.visible;
-    game.view.sky.position.y = state.zone === 'forest' ? 0 : -50;
+    game.view.prison.visible = state.zone === 'prison';
+    game.view.arena.visible = state.zone === 'arena';
+    game.view.sky.position.y = { forest: 0, prison: PRISON_Y, arena: ARENA_Y }[state.zone];
   }
 }

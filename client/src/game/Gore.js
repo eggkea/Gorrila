@@ -41,7 +41,8 @@ export class Gore {
   chunks = Array.from({ length: CHUNKS }, () => ({ at: new Vector3(), v: new Vector3(), turn: new Quaternion(), spin: new Vector3(), size: new Vector3(), life: 0, lying: true }));
   #chunk = 0;
 
-  constructor(scene, world) {
+  constructor(scene, world, flames) {
+    this.flames = flames;
     this.world = world.fork();
     this.dropMesh = new InstancedMesh(new SphereGeometry(1, 6, 4), new MeshPhongMaterial({ shininess: 90, specular: 0x553333 }), DROPS);
     this.splatMesh = new InstancedMesh(new PlaneGeometry(1, 1), new MeshBasicMaterial({ map: splatTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), SPLATS);
@@ -175,7 +176,7 @@ export class Gore {
   }
 
   /** Nothing left in one piece: head, arms and both halves of the body fly in all directions, and so does what was inside. */
-  burst(model, { dir, velocity }) {
+  burst(model, { dir, velocity, fire = false }) {
     this.wounded.delete(model);
     const rump = model.copy(), chest = model.toWorld(PART.torso, new Vector3(0, 0.12, 0)), way = new Vector3();
     const fling = (piece, from, bleeds) => {
@@ -183,6 +184,7 @@ export class Gore {
       way.y = Math.abs(way.y) + 0.35;
       way.setLength(rand(4, 9));
       this.#body(piece, { velocity: way.clone().add(velocity), kick: u.randomDirection().multiplyScalar(4).clone() }, bleeds, true);
+      if (fire) this.bodies.at(-1).burning = rand(3, 5);
     };
     for (const [part, at, beyond, flesh] of SEAMS) {
       if (rump.hidden(u.fromArray(beyond))) continue; // lost before
@@ -238,6 +240,10 @@ export class Gore {
     for (const [model, bleeds] of this.wounded) if (drip) this.#bleed(model, bleeds, 0.05);
     for (const body of this.bodies) {
       body.doll.update(dt);
+      if (drip && body.burning > 0) {
+        body.burning -= 0.05;
+        this.flames.lick(p.copy(body.doll.center).add(u.randomDirection().multiplyScalar(0.07)), 0.12, { life: 0.6 });
+      }
       if (drip) this.#bleed(body.model, body.bleeds, 0.05);
       if (body.pool && body.doll.still > 0.3) {
         body.pool = false;

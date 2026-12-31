@@ -1,7 +1,8 @@
-import { BURST_DAMAGE, CHOOSE_MS, DAY_MS, HOLD_MS, HUNT_MS, LOBBY_MS, MODES, MONSTERS, NIGHT_MS, PRISON_MS, monsterHealth } from '../shared/modes.js';
+import { ARENA, START, boxSpawn, standSpawn } from '../shared/arena.js';
+import { ARENA_MS, ARM_MS, BURST_DAMAGE, CHEER_MS, CHOOSE_MS, DAY_MS, HOLD_MS, HUNT_MS, LOBBY_MS, MODES, MONSTERS, NIGHT_MS, PRISON_MS, SWORD_CHANCE, SWORD_WINS, monsterHealth } from '../shared/modes.js';
 import { COP_SPAWNS, ESCAPED, PRISONER_SPAWNS } from '../shared/prison.js';
 import { SPAWN } from '../shared/protocol.js';
-import { PART, weaponIndex } from '../shared/weapons.js';
+import { PART, WEAPONS, weaponIndex } from '../shared/weapons.js';
 import { Cops } from './cops.js';
 import { distance, freshBody, vector } from './combat.js';
 import { send } from './rooms.js';
@@ -12,6 +13,24 @@ const SEIZE_SLACK = 2.8; // meters from a monster's hand to its victim's head, p
 const MAX_THROW = 22;
 const NPC_RESPAWN_MS = 25_000;
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
+const shuffle = (list) => list.map((x) => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x);
+
+/**
+ * Three weapons for every box: something that shoots, something that does not, and anything else. Now and then one of
+ * them is a fire sword; whoever won one finds it beside the three.
+ * @param boxes [{ box, sword }] @returns [[weapon, box, slot], ...]
+ */
+export function dealWeapons(boxes, chance = SWORD_CHANCE) {
+  const all = (...kinds) => shuffle(WEAPONS.flatMap((w, i) => (kinds.includes(w.kind) && !w.fire ? [i] : [])));
+  const guns = all('auto', 'semi', 'launch'), blades = all('melee'), swords = WEAPONS.flatMap((w, i) => (w.fire ? [i] : []));
+  const two = boxes.map(() => [guns.pop(), blades.pop()]), rest = shuffle([...guns, ...blades, ...all('bomb')]);
+  return boxes.flatMap(({ box, sword }, i) => {
+    const three = shuffle([...two[i], rest.pop()]);
+    if (sword) three.push(swords.pop());
+    else if (Math.random() < chance) three[0] = swords.pop();
+    return three.map((w, slot) => [w, box, slot]);
+  });
+}
 
 /** The rules of one room: which mode, who is what, when it ends. Phases: lobby -> (choose ->) play -> lobby. */
 export class Round {
@@ -22,6 +41,9 @@ export class Round {
   night = false;
   monster = null; // { id, kind, grips: [victim id or -1, ...], readyAt }
   cops = null;
+  deal = null; // what the arena's boxes got
+  #armedAt = 0; // when the arena's fight starts
+  #over = null; // and how it ended
   #before = -1; // last monster, so it is someone else's turn next
   #nightAt = 0;
   #ready = false;
@@ -34,7 +56,8 @@ export class Round {
   state(now = performance.now()) {
     const { mode, phase, zone, night, monster } = this, beast = monster && this.room.players.get(monster.id);
     const left = mode === 'free' || (phase === 'lobby' && !this.#ready) ? 0 : Math.max(0, Math.round(this.endsAt - now));
-    return { mode, phase, zone, night, left, monster: monster ? { id: monster.id, kind: monster.kind, hp: Math.ceil(beast?.body.hp ?? 0), max: beast?.body.max ?? 0 } : null };
+    const arena = this.deal && { deal: this.deal, alive: this.#fighters.length, arming: Math.max(0, Math.round(this.#armedAt - now)), over: Boolean(this.#over) };
+    return { mode, phase, zone, night, left, ...arena, monster: monster ? { id: monster.id, kind: monster.kind, hp: Math.ceil(beast?.body.hp ?? 0), max: beast?.body.max ?? 0 } : null };
   }
 
   #tell(text) {
@@ -45,12 +68,17 @@ export class Round {
     return [...this.room.players.values()].filter((p) => !p.npc);
   }
 
+  get #fighters() {
+    return this.#humans.filter((p) => p.role === 'fighter' && !p.body.dead);
+  }
+
   get #rules() {
     return MODES.find((m) => m.id === this.mode);
   }
 
   canHurt(a, b) {
     if (this.phase !== 'play') return this.phase !== 'choose';
+    if (this.zone === 'arena') return !this.#over && a.role === 'fighter' && b.role === 'fighter';
     if (b.role === 'escaped' || a.role === 'escaped') return false;
     return a.role !== b.role;
   }
@@ -82,7 +110,7 @@ export class Round {
     this.phase = 'lobby';
     this.zone = 'forest';
     this.night = false;
-    this.monster = this.cops = null;
+    this.monster = this.cops = this.deal = this.#over = null;
     this.#ready = this.#humans.length >= this.#rules.players;
     this.endsAt = now + LOBBY_MS;
     if (wasPlaying) {
@@ -104,18 +132,53 @@ export class Round {
       return this.#tell(`${choice.name} becomes the monster`);
     }
     this.phase = 'play';
+    if (this.mode === 'arena') return this.#openArena(shuffle(players), now);
     this.zone = 'prison';
     this.endsAt = now + PRISON_MS;
     this.#nightAt = now + DAY_MS;
     this.room.combat.reset();
     this.#tell(this.mode === 'cops' ? 'Escape! Three cops are on patrol' : 'Prisoners: escape! Cops: stop them');
-    const shuffled = players.map((p) => [Math.random(), p]).sort((a, b) => a[0] - b[0]).map(([, p]) => p);
+    const shuffled = shuffle(players);
     const cops = this.mode === 'prison' ? Math.max(1, Math.min(2, Math.floor(players.length / 2))) : 0;
     shuffled.forEach((p, i) => this.#become(p, i < cops ? 'cop' : 'prisoner', now));
     if (this.mode === 'cops') {
       this.cops = new Cops(this.room);
       for (const { player } of this.cops.all) this.#become(player, 'cop', now);
     }
+  }
+
+  #openArena(players, now) {
+    this.zone = 'arena';
+    this.endsAt = now + ARENA_MS;
+    this.#armedAt = now + ARM_MS;
+    players.forEach((p, i) => Object.assign(p, { role: 'fighter', drew: false, box: Math.floor((i * START.boxes) / players.length) }));
+    this.deal = dealWeapons(players.map(({ box, save }) => ({ box, sword: save.sword })));
+    this.room.combat.reset();
+    this.#tell('Take your weapons! The last one alive wins');
+    for (const p of players) this.#become(p, 'fighter', now);
+  }
+
+  /** The arena: who left their side of the glass goes back, and one survivor ends it. */
+  #watchArena(now) {
+    for (const p of this.#humans) {
+      if (p.body.dead || !p.lastHead || Math.hypot(p.lastHead.x, p.lastHead.z) > ARENA.radius === (p.role === 'watcher')) continue;
+      p.moveTo(p.place, now);
+      send(p.socket, { t: 'respawn' });
+    }
+    if (this.#over) return void (now >= this.endsAt && this.#toLobby(now, this.#over));
+    const alive = this.#fighters;
+    if (alive.length > 1 && now < this.endsAt) return;
+    const [winner] = alive;
+    if (alive.length === 1) {
+      const { save } = winner, had = save.sword;
+      save.won();
+      this.#over = `${winner.name} wins the arena! (${save.wins})`;
+      this.room.broadcast({ t: 'profile', player: winner.info }, winner);
+      const more = SWORD_WINS - save.run, news = save.wins === 1 ? 'You won a crown! It waits in the wardrobe' : 'Your crown grew';
+      send(winner.socket, { ...save.message, text: save.sword && !had ? 'You won the FIRE SWORD! It waits in your box' : save.sword ? news : `${news}. ${more} more ${more === 1 ? 'win' : 'wins'} for the fire sword` });
+    } else this.#over = alive.length ? 'Time is up: nobody wins the arena' : 'Nobody survived the arena';
+    this.endsAt = now + CHEER_MS;
+    this.#tell(this.#over);
   }
 
   #hunt(kind, now) {
@@ -141,6 +204,10 @@ export class Round {
     player.body = freshBody(now, role === 'monster' ? monsterHealth(this.#humans.length - 1) : undefined);
     let spawn = SPAWN;
     if (role === 'monster') spawn = MONSTER_SPAWN;
+    else if (role === 'fighter') {
+      spawn = boxSpawn(player.box);
+      player.body.safeUntil = Math.max(player.body.safeUntil, this.#armedAt);
+    } else if (role === 'watcher') spawn = standSpawn(player.id);
     else if (this.zone === 'prison') {
       const [x, , z] = role === 'cop' ? COP_SPAWNS[player.id % COP_SPAWNS.length] : PRISONER_SPAWNS[player.id % PRISONER_SPAWNS.length];
       spawn = { x, z, radius: 0.15 };
@@ -163,8 +230,9 @@ export class Round {
     send(player.socket, { t: 'issue', w });
   }
 
-  /** Somebody new: they join as a gorilla, or in prison as one more prisoner. */
+  /** Somebody new: they join as a gorilla, in prison as one more prisoner, and in the arena they watch. */
   onJoin(player, now) {
+    if (this.zone === 'arena') this.#become(player, 'watcher', now);
     if (this.zone === 'prison') this.#become(player, 'prisoner', now);
   }
 
@@ -176,6 +244,14 @@ export class Round {
 
   onDeath(player, now) {
     this.#free(player);
+    if (player.role === 'fighter') {
+      player.role = 'watcher'; // from the stands, once they are back
+      if (!this.#over && player.drew && player.save.sword) {
+        player.save.burnOut();
+        send(player.socket, { ...player.save.message, text: `Your fire sword burned out. ${SWORD_WINS} wins for a new one` });
+      }
+      if (this.#fighters.length > 1) this.#tell(`${this.#fighters.length} left`);
+    }
     if (player.npc) player.body.respawnAt = now + NPC_RESPAWN_MS;
     if (player.role === 'monster') {
       this.endsAt = now + 4000; // time to enjoy it
@@ -211,6 +287,7 @@ export class Round {
     }
     if (this.phase === 'choose') return void (now >= this.endsAt && this.#hunt(pick(Object.keys(MONSTERS)), now));
 
+    if (this.zone === 'arena') return this.#watchArena(now);
     if (this.monster) {
       for (const p of this.#humans) if (p.body.held && now > p.body.held.until) this.#throw(p, [0, 1, 0], now);
       if (now < this.endsAt) return;

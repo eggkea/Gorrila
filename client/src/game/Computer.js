@@ -27,7 +27,7 @@ export class Computer {
     this.keys = ROWS.flatMap((row, r) => [...row].map((id, c) => ({ id, x: (c - 4.5) * PITCH, y: (1.5 - r) * PITCH, w: KEY })));
     this.keys.push({ id: 'JOIN', x: 2.95 * PITCH, y: -1.5 * PITCH, w: PITCH * 1.4 - 0.008 }, { id: 'PUBLIC', x: 4.35 * PITCH, y: -1.5 * PITCH, w: PITCH * 1.3 - 0.008 });
 
-    MODES.forEach((mode, i) => this.keys.push({ id: mode.id, label: mode.name, x: (i - 1.5) * PITCH * 2.5, y: 2.5 * PITCH, w: PITCH * 2.5 - 0.008, mode: true }));
+    MODES.forEach((mode, i) => this.keys.push({ id: mode.id, label: mode.name, x: (i - (MODES.length - 1) / 2) * PITCH * 2, y: 2.5 * PITCH, w: PITCH * 2 - 0.008, mode: true }));
 
     // Keyboard space: x right, y up the board, z out of the keys toward the player.
     const board = (this.board = new Group());

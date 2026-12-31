@@ -23,6 +23,8 @@ const values = {
   volume: saved.volume >= 0 && saved.volume <= 1 ? saved.volume : 0.7,
   haptics: saved.haptics !== false,
   wear: cleanWear(saved.wear),
+  save: typeof saved.save === 'string' ? saved.save : '', // the server's signed record of wins in the arena
+  wins: 0, // what the server made of it
   key: /^[\w-]{16,64}$/.test(saved.key) ? saved.key : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''), // recognises this browser
 };
 const listeners = new Set();

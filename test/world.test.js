@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Box3, FrontSide, Ray, Vector3 } from 'three';
 import { buildWorld, groundHeight } from '../client/src/game/World.js';
 import { Hit } from '../client/src/game/Collision.js';
+import { ARENA_Y, START, boxSpawn, dealtAt, standSpawn } from '../shared/arena.js';
 import { BOUNDS, SPAWN } from '../shared/protocol.js';
 import { STANDS, WARDROBE } from '../shared/wardrobe.js';
 import { Sim } from './helpers.js';
@@ -12,9 +13,31 @@ const data = buildWorld();
 const world = data.collision;
 
 test('map stays inside its Quest 2 triangle budget', (t) => {
-  const tris = data.prisonAt, prison = data.positions.length / 9 - tris;
-  t.diagnostic(`${tris} triangles in the forest, ${prison} in the prison, ${world.objects.length} objects, built in ${(performance.now() - t0).toFixed(0)} ms`);
-  assert.ok(tris < 60000 && prison < 30000);
+  const tris = data.prisonAt, prison = data.arenaAt - tris, arena = data.positions.length / 9 - data.arenaAt;
+  t.diagnostic(`${tris} triangles in the forest, ${prison} in the prison, ${arena} in the arena, ${world.objects.length} objects, built in ${(performance.now() - t0).toFixed(0)} ms`);
+  assert.ok(tris < 60000 && prison < 30000 && arena < 30000);
+});
+
+test('the arena: boxes with a door, a table with every weapon on it, stands behind glass, no way out', () => {
+  const hit = new Hit(), down = new Vector3(0, -1, 0);
+  const falls = (x, y, z) => (assert.ok(world.sphereCast(new Vector3(x, y, z), 0, down, 8, hit), `nothing under ${x},${z}`), hit.point.y);
+  for (let i = 0; i < START.boxes; i++) {
+    const s = boxSpawn(i), head = new Vector3(s.x, s.y + 0.84, s.z), out = new Vector3(-Math.sin(s.yaw), 0, -Math.cos(s.yaw));
+    assert.equal(world.contact(head, 0.3, hit), 0, `box ${i} is blocked`);
+    assert.ok(!world.sphereCast(head, 0.3, out, 3.5, hit), `the door of box ${i} is shut`);
+    for (const way of [[1, 0], [-1, 0], [0, 1]]) assert.ok(world.sphereCast(head, 0, new Vector3(way[0] * Math.cos(s.yaw) - way[1] * out.x, 0, -way[0] * Math.sin(s.yaw) - way[1] * out.z), 3, hit), `box ${i} has a hole`);
+    for (const slot of [0, 1, 2, 3]) {
+      const at = dealtAt([0, i, slot]);
+      assert.ok(Math.abs(falls(at.x, at.y + 0.3, at.z) - (at.y - 0.34)) < 0.01, `slot ${slot} of box ${i} is not on the table`);
+    }
+    const watch = standSpawn(i), eyes = new Vector3(watch.x, watch.y + 0.84, watch.z);
+    assert.equal(world.contact(eyes, 0.3, hit), 0);
+    assert.ok(Math.abs(falls(watch.x, watch.y + 0.5, watch.z) - watch.y) < 0.01);
+    assert.ok(world.sphereCast(eyes, 0, new Vector3(-watch.x, 0, -watch.z), 5, hit), 'no glass');
+    // From the floor: wall, then glass, up to where the map ends.
+    for (let y = 0.5; y < 14.5; y += 1) assert.ok(world.sphereCast(new Vector3(head.x, ARENA_Y + y + (y < 3 ? 3 : 0), head.z).multiply(new Vector3(1.12, 1, 1.12)), 0, new Vector3(head.x, 0, head.z), 5, hit), `a way out at ${y}`);
+  }
+  for (let r = 0.5; r < 39.5; r += 1.3) for (let a = 0; a < 6.28; a += 0.13) assert.ok(falls(Math.cos(a) * r, ARENA_Y + 7, Math.sin(a) * r) > ARENA_Y - 0.01);
 });
 
 test('military bases stand on the ground with their tables in reach', async () => {

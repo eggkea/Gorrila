@@ -1,6 +1,6 @@
 # Gorilla VR
 
-A multiplayer VR game that runs in the browser. You have no legs and no joystick movement: you run, jump and climb by pushing your hands against the world. Everyone starts in a hollow stump ringed with 31 weapons in a gloomy forest with three army posts. The fighting is bloody: blades cut bodies exactly where they pass, wounds bleed until someone puts a band-aid on them, bodies go limp. Built with Three.js and WebXR for Meta Quest 2 and 3, with a small Node.js WebSocket server.
+A multiplayer VR game that runs in the browser. You have no legs and no joystick movement: you run, jump and climb by pushing your hands against the world. Everyone starts in a hollow stump ringed with 33 weapons in a gloomy forest with three army posts. The fighting is bloody: blades cut bodies exactly where they pass, wounds bleed until someone puts a band-aid on them, bodies go limp. Built with Three.js and WebXR for Meta Quest 2 and 3, with a small Node.js WebSocket server.
 
 ## Run it
 
@@ -53,7 +53,7 @@ Then open `http://localhost:5173` in the Quest Browser.
 | Menu | A, B, X or Y | `Esc` |
 | Respawn | In the menu | `R` |
 
-The wardrobe is under the meadow: follow the sign down the ramp in front of the stump. It has sunglasses, a top hat and a mirror. Everyone sees what you wear, and your browser remembers it.
+The wardrobe is under the meadow: follow the sign down the ramp in front of the stump. It has sunglasses, a top hat, a mirror, and a crown for whoever won in the arena. Everyone sees what you wear, and your browser remembers it.
 A capuchin's punch only knocks others back; a monster's punch tears them to pieces, and so do grenades and the grenade launcher within 4.5 meters. Explosions hurt and throw players up to 8 meters away, including whoever caused them. More grenades lie on the tables of the army posts.
 
 Golden and crystal, the last two colors in the menu, are bodies of their own.
@@ -69,13 +69,17 @@ Anyone can change the mode at the computer between rounds; everybody in the room
 - **Prison AI** (1 or more): everyone is an orange prisoner, three computer-controlled cops patrol with guns.
 - **Prison VS** (2 or more): two random players (one if there are fewer than four) are blue cops with guns, the rest are prisoners.
 
+- **Arena** (2 or more): everyone starts in a box of their own with three weapons, in a huge arena. For the first 8 seconds nobody can be hurt; the last one alive wins, within 5 minutes. The dead, and whoever joins late, watch from the stands behind glass.
+
+Winning in the arena unlocks a crown in the wardrobe, and every further win makes it grander. Five wins earn the fire sword, which waits in your box from then on: whoever it touches explodes in flames. Die in a round in which you took it, and it takes five more wins. Now and then (4% of boxes) one of the three weapons is a fire sword as well.
+
 Prisoners win by getting outside the wall: through the main gate, through a drain, or over the roofs. Every 45 seconds the lights go out for 30: prisoners still see, cops hardly do.
 
 ## Deploy
 
 One service can host everything, which is the simplest setup.
 
-**Render (free, uses `render.yaml`)**: push this repository to GitHub, then in Render choose *New > Blueprint* and pick it. You get an `https://….onrender.com` address that works on Quest. Free services sleep after 15 minutes without traffic, so the first visit afterwards takes about a minute. They also lose their files whenever they sleep, restart or deploy, and bans with them; a paid disk with `BANS_FILE` on it keeps them.
+**Render (free, uses `render.yaml`)**: push this repository to GitHub, then in Render choose *New > Blueprint* and pick it. You get an `https://….onrender.com` address that works on Quest. Free services sleep after 15 minutes without traffic, so the first visit afterwards takes about a minute. They also lose their files whenever they sleep, restart or deploy, and bans with them; a paid disk with `BANS_FILE` on it keeps them. Arena wins are kept by each player's browser, signed with `SAVE_SECRET`, which the blueprint makes up by itself. `/health` says `"keepsWins": true` if it is set; without it, wins are lost with every restart.
 
 **Anywhere else (Railway, Fly.io, a VPS)**: build with `npm ci --include=dev && npm run build`, start with `npm start`. The server listens on `PORT`, answers `/health`, and needs HTTPS in front.
 
@@ -92,12 +96,14 @@ client/src/game/Collision.js    continuous sphere casts against the map's triang
 client/src/game/World.js        the generated map and its baked lighting
 client/src/game/Weapons.js      holding, throwing, shooting and swinging
 client/src/game/Blast.js        explosions and launched rounds; flight.js is how things fly, here and on the server
+client/src/game/Flames.js       fire, on the sword and on what it touched
 client/src/game/Gore.js         blood, wounds, severed parts; Ragdoll.js moves the bodies
 client/src/game/Round.js        the mode on screen: timer, monster choice, night
 client/src/game/Claws.js        what monsters do
 client/src/game/Scope.js        magnified view in scopes
 client/src/game/Computer.js     the room computer in the stump
 client/src/game/Wardrobe.js     accessories on their stands, and the mirror
+client/src/player/crown.js      the crown after so many wins; hands.js is how hands are held
 client/src/player/              local player, VR and desktop input, player model, arm solving
 client/src/player/damageShader.js  the inside of bodies, drawn only where one is open
 client/src/multiplayer/         connection, interpolation
@@ -105,9 +111,11 @@ client/src/ui/                  page menu and in-VR menu
 server/                         HTTP, rooms, weapons and damage, rounds (modes.js), AI cops (cops.js)
 server/referee.js               the anticheat: checks moves and shots against the real map
 server/bans.js, admin.js        who may not play with others, and who decides that
+server/wins.js                  wins in the arena, and the signed record of them
 shared/wardrobe.js              where the room under the meadow is
 shared/modes.js                 times, health and abilities of the game modes
 shared/prison.js                the prison's walls, spawns and patrol routes
+shared/arena.js                 the arena's boxes, stands and spawns
 shared/cuts.js                  which side of a cut falls off
 shared/weapons.js               weapon stats and combat rules used by both sides
 shared/protocol.js              wire format and limits used by both sides

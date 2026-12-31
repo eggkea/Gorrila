@@ -8,6 +8,7 @@ import { Admin } from './admin.js';
 import { Bans, addressOf } from './bans.js';
 import { KICK_AT, Referee } from './referee.js';
 import { Rooms, send } from './rooms.js';
+import { Wins } from './wins.js';
 
 const MAX_MESSAGES_PER_SECOND = 120; // 20 poses plus shots and hits
 const JOIN_TIMEOUT = 10_000;
@@ -23,10 +24,10 @@ try {
 }
 
 /** Serve the game protocol on /ws of an existing HTTP server. Also used by the Vite dev server. */
-export function attachGameServer(http, { allowedOrigins = [], adminCode = process.env.ADMIN_CODE, bansFile = process.env.BANS_FILE || 'data/bans.json' } = {}) {
+export function attachGameServer(http, { allowedOrigins = [], adminCode = process.env.ADMIN_CODE, bansFile = process.env.BANS_FILE || 'data/bans.json', saveSecret = process.env.SAVE_SECRET } = {}) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
   const referee = new Referee(), rooms = new Rooms(referee), bans = new Bans(bansFile);
-  const people = new Set(), admin = new Admin(people, bans, adminCode);
+  const wins = new Wins(saveSecret), people = new Set(), admin = new Admin(people, bans, adminCode);
   const removed = new Map(); // address -> when they may come back
   let changes = new Map(), changesSince = 0, connections = 0;
 
@@ -66,11 +67,13 @@ export function attachGameServer(http, { allowedOrigins = [], adminCode = proces
       if (removed.get(who.ip) > now) return ws.close(4003, 'removed');
       removed.delete(who.ip);
       if (/^[\w-]{16,64}$/.test(msg.key)) who.key = msg.key;
+      msg.save = wins.load(who.key, msg.save);
       if (bans.find(who)) return void (who.seat = rooms.isolate(ws, msg));
       if (cleanRoom(msg.room) !== 'PUBLIC' && hurried(who.ip, now)) return ws.close(4004, 'too many rooms');
       if (admin.is(msg.room)) return send(ws, { t: 'go', room: 'PUBLIC' }); // only typed at the computer, never kept as someone's room
       who.seat = rooms.join(msg.room, ws, msg);
-      if (!who.seat) ws.close(4002, 'room full');
+      if (!who.seat) return ws.close(4002, 'room full');
+      send(ws, msg.save.message);
       admin.recognize(who);
     };
 
@@ -145,7 +148,7 @@ export function attachGameServer(http, { allowedOrigins = [], adminCode = proces
     clearInterval(heartbeat);
     for (const ws of wss.clients) ws.terminate();
   };
-  return { rooms, close };
+  return { rooms, close, keepsWins: Boolean(saveSecret) };
 }
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.jpg': 'image/jpeg' };
@@ -160,7 +163,7 @@ export function createGameServer({ root = resolve(fileURLToPath(import.meta.url)
       return void res.writeHead(400).end();
     }
     if (path === '/health') {
-      return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, players: game.rooms.playerCount }));
+      return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, players: game.rooms.playerCount, keepsWins: game.keepsWins }));
     }
     const file = resolve(join(root, path === '/' ? 'index.html' : path));
     if (path.includes('\0') || !file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) return void res.writeHead(404).end('Not found');

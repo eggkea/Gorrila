@@ -16,6 +16,7 @@ import { VRMenu } from '../ui/VRMenu.js';
 import { Blast } from './Blast.js';
 import { Claws } from './Claws.js';
 import { Computer } from './Computer.js';
+import { Flames } from './Flames.js';
 import { Gore } from './Gore.js';
 import { Round } from './Round.js';
 import { Scope } from './Scope.js';
@@ -97,8 +98,8 @@ export class Game {
       if ('color' in changed) this.#dress(this.network.id);
       if ('room' in changed && this.network.profile && s.room !== this.network.profile.room) this.network.connect(s);
       else if ('name' in changed || 'color' in changed || 'wear' in changed) this.network.setProfile(s);
-      if ('wear' in changed) this.model.wear = s.wear;
-      if ('color' in changed || 'wear' in changed) this.wardrobe?.show();
+      if ('wear' in changed || 'wins' in changed) Object.assign(this.model, { wear: s.wear, wins: s.wins });
+      if ('color' in changed || 'wear' in changed || 'wins' in changed) this.wardrobe?.show();
     });
     addEventListener('keydown', (e) => {
       if (!this.desktop.locked || e.repeat) return;
@@ -121,11 +122,12 @@ export class Game {
     const assets = Promise.all([loadPlayerModels(), loadWeapons()]);
     const data = buildWorld();
     this.view = createWorldView(data);
-    this.scene.add(this.view.forest, this.view.prison, this.view.sky);
+    this.scene.add(this.view.forest, this.view.prison, this.view.arena, this.view.sky);
     const [, weapons] = await assets;
     this.model = new PlayerModel(this.scene, settings.get().color, { local: true });
     this.model.wear = settings.get().wear; // for what others see of it, and its corpse
-    this.gore = new Gore(this.scene, data.collision);
+    this.flames = new Flames(this.scene);
+    this.gore = new Gore(this.scene, data.collision, this.flames);
     this.blast = new Blast(this.scene, data.collision, this);
     this.lastRespawn = performance.now();
     this.player = new Player(data.collision, (...touch) => this.#touch(...touch));
@@ -180,11 +182,11 @@ export class Game {
   #dress(id) {
     const mine = id === this.network.id, remote = this.remotes.get(id), model = mine ? this.model : remote?.model;
     if (!model) return;
-    const { color, wear } = model, kind = bodyOf({ kind: (mine ? this : remote.player).kind, color });
+    const { color, wear, wins } = model, kind = bodyOf({ kind: (mine ? this : remote.player).kind, color });
     if (kind === model.kind) return;
     const fresh = new PlayerModel(this.scene, color, { local: mine, kind });
     this.gore?.replace(model, fresh);
-    fresh.wear = wear;
+    Object.assign(fresh, { wear, wins });
     model.dispose();
     if (mine) this.model = fresh;
     else remote.model = fresh;
@@ -376,6 +378,7 @@ export class Game {
     this.claws.update(dt, hands);
     this.gore.update(dt);
     this.blast.update(dt);
+    this.flames.update(dt);
     this.blind = Math.max(0, this.blind - dt * 0.3);
     const at = this.#pointers(space);
     this.round.update(dt, at);
@@ -456,7 +459,7 @@ export class Game {
     this.powers = {};
     this.#spawn({ id: this.network.id, role: null, kind: null, hp: MAX_HP, zone: 'forest' });
     this.#setRound(round);
-    this.weapons.sync(weapons, round.zone);
+    this.weapons.sync(weapons, round);
   }
 
   #setRound(state) {
@@ -467,7 +470,7 @@ export class Game {
     this.vrMenu.draw();
     if (state.text) this.hud.say(state.text, 5);
     if (zone !== state.zone || state.phase === 'lobby') this.claws.clear();
-    if (zone !== state.zone || (phase !== 'lobby' && state.phase === 'lobby')) this.weapons.sync([], state.zone);
+    if (zone !== state.zone || (phase !== 'lobby' && state.phase === 'lobby')) this.weapons.sync([], state);
   }
 
   #nameOf(id) {
@@ -492,6 +495,7 @@ export class Game {
     else if (msg.t === 'go') settings.set({ room: msg.room });
     else if (msg.t === 'panel') this.list.onMessage(msg);
     else if (msg.t === 'say') this.hud.say(msg.text);
+    else if (msg.t === 'save') this.#saved(msg);
     else if (msg.t === 'issue') this.weapons.issued = msg.w;
     else if (msg.t === 'powers') {
       this.powers = msg;
@@ -505,6 +509,13 @@ export class Game {
     else if (msg.t === 'boom') this.#boom(msg.at);
     else if (msg.t === 'ability') this.#ability(msg);
     else if (msg.t === 'escaped') this.#escaped(msg.id);
+  }
+
+  /** The server's word on this player's wins, to bring along next time. */
+  #saved({ save, wins, text }) {
+    this.network.profile.save = save;
+    settings.set({ save, wins });
+    if (text) this.hud.say(text, 9);
   }
 
   #thrown(msg) {
@@ -595,10 +606,12 @@ export class Game {
     this.claws.onThrow(msg);
     const body = this.#body(msg.id);
     if (body) {
-      this.gore[msg.burst ? 'burst' : 'die'](body.model, { dir: new Vector3(...msg.d), part: msg.part, velocity: body.velocity });
+      this.gore[msg.burst ? 'burst' : 'die'](body.model, { dir: new Vector3(...msg.d), part: msg.part, velocity: body.velocity, fire: msg.fire });
       body.model.visible = false;
+      if (msg.fire) this.blast.boom(body.pose.parts[0].p.toArray());
+      if (msg.fire) this.flames.burst(body.pose.parts[0].p);
     }
-    const did = msg.burst ? 'obliterated' : 'killed', self = msg.by === msg.id;
+    const did = msg.fire ? 'burned' : msg.burst ? 'obliterated' : 'killed', self = msg.by === msg.id;
     if (msg.id === this.network.id) {
       this.weapons.drop(0);
       this.weapons.drop(1);
@@ -660,7 +673,7 @@ export class Game {
 
   #addRemote(player) {
     const model = new PlayerModel(this.scene, player.color, { kind: bodyOf(player) });
-    model.wear = player.wear;
+    Object.assign(model, { wear: player.wear, wins: player.wins });
     player.cuts?.forEach((cut) => cut && model.cut(cut)); // joined after the fight
     this.remotes.set(player.id, { model, player, flags: 0, tag: this.#tag(player.name), pose: null, dead: Boolean(player.dead), velocity: new Vector3(), last: new Vector3() });
     this.#status();
@@ -685,7 +698,7 @@ export class Game {
     remote.player.color = player.color;
     remote.model.setColor(player.color);
     this.#dress(player.id);
-    remote.model.setWear(player.wear);
+    remote.model.setWear(player.wear, player.wins);
     this.#dropTag(remote.tag);
     remote.tag = this.#tag(player.name);
   }

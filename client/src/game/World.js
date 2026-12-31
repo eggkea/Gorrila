@@ -1,9 +1,10 @@
 import {
   BackSide, BoxGeometry, BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DataTexture, DoubleSide, Euler, FrontSide, Group,
   IcosahedronGeometry, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Ray, RepeatWrapping,
-  SphereGeometry, SRGBColorSpace, Vector3,
+  LatheGeometry, SphereGeometry, SRGBColorSpace, Vector2, Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { ARENA, ARENA_Y, PILLARS, START, boxAt, inBox } from '../../../shared/arena.js';
 import { BOXES, PRISON_Y } from '../../../shared/prison.js';
 import { MIRROR, STANDS, TERRAIN, WARDROBE, overHole } from '../../../shared/wardrobe.js';
 import { BASES, PLINTHS, STUMP } from '../../../shared/weapons.js';
@@ -464,7 +465,86 @@ function prison(b) {
   }
 }
 
-/** Pure geometry, so it can be tested without a browser. The prison starts at triangle `prisonAt`. */
+/** A ring around the middle with this cross-section: [radius, height], going around it so that the solid is on the left. */
+function ring(b, profile, color, options) {
+  const g = new LatheGeometry([...profile, profile[0]].map(([r, y]) => new Vector2(r, y)), 48);
+  g.translate(0, ARENA_Y, 0);
+  g.deleteAttribute('normal');
+  b.add(g, color, options);
+}
+
+function arena(b) {
+  const SANDY = 0xa8906a, WALLS = 0x8d8778, Y = ARENA_Y, { radius, stand, outer } = ARENA;
+  const floor = [];
+  const spot = (r, a) => [Math.cos(a) * r, Y, Math.sin(a) * r];
+  for (let i = 0, rings = 14, n = 56; i < rings; i++) for (let k = 0; k < n; k++) {
+    const r0 = (i / rings) * (radius + 0.6), r1 = ((i + 1) / rings) * (radius + 0.6), a = (k / n) * Math.PI * 2, c = ((k + 1) / n) * Math.PI * 2;
+    if (i) floor.push(...spot(r0, a), ...spot(r0, c), ...spot(r1, c));
+    floor.push(...spot(r0, a), ...spot(r1, c), ...spot(r1, a));
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array(floor), 3));
+  b.add(g, (p, i) => {
+    const r = Math.hypot(p[i], p[i + 2]);
+    return r < 9 ? 0x7f7a6c : wave(p[i] * 1.7, p[i + 2] * 1.7) > 0.95 ? 0x8c6650 : SANDY; // old blood
+  }, { material: 'grass', jitter: 0.06 });
+  // The wall and three rows to watch from.
+  ring(b, [[outer, -1], [outer, 15], [outer - 1, 15], [outer - 1, stand + 1.8], [47.5, stand + 1.8], [47.5, stand + 0.9], [44, stand + 0.9], [44, stand], [radius, stand], [radius, 5.4], [radius, 2.7], [radius, -1]], (p, i) => (Math.min(p[i + 1], p[i + 4], p[i + 7]) > Y + stand - 0.01 ? 0x9a9384 : WALLS), { jitter: 0.1 });
+
+  // The middle: steps up to a throne of a rock.
+  for (const [r, h] of [[6, 1.1], [4, 2.3], [2, 3.7]]) {
+    const step = new CylinderGeometry(r - 0.25, r, h + 0.5, 12, 2);
+    step.translate(0, Y + h / 2 - 0.25, 0);
+    b.add(step, STONE, { jitter: 0.1 });
+  }
+  PILLARS.forEach(({ x, z, angle }, i) => {
+    const tall = i % 2 ? 6.5 : 5, shaft = new CylinderGeometry(0.75, 0.95, tall + 0.5, 9, 3);
+    shaft.translate(x, Y + tall / 2 - 0.25, z);
+    b.add(shaft, WALLS);
+    b.box([2.3, 0.3, 2.3], v3(x, Y + tall + 0.1, z), [0, -angle, 0], 0xb7b2a2);
+    for (let y = 0.8, k = 0; y < tall - 0.6; y += 0.55, k++) shelf(b, x + Math.cos(angle + 2.6 + (k % 2) * 0.5) * 0.98, Y + y, z + Math.sin(angle + 2.6 + (k % 2) * 0.5) * 0.98);
+    // Beams from pillar to pillar to swing along.
+    const next = PILLARS[(i + 1) % PILLARS.length];
+    if (i % 2 === 0) b.add(tube([v3(x, Y + 3.2, z), v3(next.x, Y + 3.2, next.z)], () => 0.17, 7), BARK, { material: 'wood' });
+  });
+  // Cover: low walls, crates, and platforms with a ramp.
+  for (let i = 0; i < 10; i++) {
+    const a = ((i + 0.5) / 10) * Math.PI * 2, x = Math.cos(a), z = Math.sin(a);
+    if (i % 2) {
+      b.box([0.6, 1.5, 5], v3(x * 20.5, Y + 0.7, z * 20.5), [0, -a, 0], 0x7b7466);
+      b.box([1.3, 1.3, 1.3], v3(x * 27, Y + 0.6, z * 27), [0, a * 3, 0], PLANK, { material: 'wood' });
+      b.box([1.1, 1.1, 1.1], v3(x * 27 - z * 1.6, Y + 0.5, z * 27 + x * 1.6), [0, a, 0], PLANK, { material: 'wood' });
+    } else {
+      b.box([3.6, 2.3, 4], v3(x * 23.5, Y + 1.05, z * 23.5), [0, -a, 0], 0x6e695d);
+      b.box([4.8, 0.3, 2.4], v3(x * 19.75, Y + 0.95, z * 19.75), [0, -a, 0.5], PLANK, { material: 'wood' });
+    }
+  }
+  const { boxes, half, deep, height, wall: t, door, lintel, table } = START;
+  for (let i = 0; i < boxes; i++) {
+    const { yaw } = boxAt(i), paint = i % 2 ? 0x6b3a30 : 0x46525a;
+    const put = (w, h, d, across, y, back, color, options) => {
+      const { x, z } = inBox(i, across, back);
+      b.box([w, h, d], v3(x, Y + y + h / 2, z), [0, yaw, 0], color, options);
+    };
+    for (const s of [-1, 1]) {
+      put(t, height, deep * 2 + t * 2, s * (half + t / 2), 0, 0, paint);
+      put(half - door, height, t, s * (half + door) / 2, 0, -deep - t / 2, paint);
+    }
+    put(half * 2, height, t, 0, 0, deep + t / 2, paint);
+    put(door * 2, height - lintel, t, 0, lintel, -deep - t / 2, paint);
+    put(half * 2 + t * 2 + 0.3, t, deep * 2 + t * 2 + 0.3, 0, height, 0, 0x3a3f42);
+    put(half * 2, 0.12, 0.8, 0, table - 0.12, deep - 0.4, PLANK, { material: 'wood' });
+    for (const s of [-1, 1]) put(0.14, table - 0.12, 0.6, s * (half - 0.2), 0, deep - 0.4, BARK, { material: 'wood' });
+  }
+}
+
+/** The pane that keeps those who watch out of the fight, and everything that flies out of the stands. */
+function pane(b) {
+  const { radius, stand, glass } = ARENA;
+  ring(b, [[radius + 0.3, stand - 0.1], [radius + 0.3, glass], [radius, glass], [radius, stand - 0.1]], 0xffffff, { jitter: 0 });
+}
+
+/** Pure geometry, so it can be tested without a browser. The other maps start at triangles `prisonAt` and `arenaAt`, the arena's pane at `paneAt`. */
 export function buildWorld() {
   seed = 20261;
   const b = new Builder();
@@ -562,11 +642,15 @@ export function buildWorld() {
   wardrobe(b);
   const prisonAt = b.positions.length / 9;
   prison(b);
+  const arenaAt = b.positions.length / 9;
+  arena(b);
+  const paneAt = b.positions.length / 9;
+  pane(b);
 
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(new Float32Array(b.positions), 3));
   geometry.setAttribute('objectId', new BufferAttribute(new Uint16Array(b.ids), 1));
-  return { collision: new CollisionWorld(geometry, b.objects), positions: b.positions, colors: b.colors, leaves: b.leaves, prisonAt };
+  return { collision: new CollisionWorld(geometry, b.objects), positions: b.positions, colors: b.colors, leaves: b.leaves, prisonAt, arenaAt, paneAt };
 }
 
 /** Most of the color washed out. */
@@ -584,7 +668,7 @@ function bakeLight({ collision, positions, colors, leaves }) {
     if (s !== undefined) return s;
     o.set(x, y, z).addScaledVector(SUN, 0.04);
     ray.origin.copy(o);
-    s = collision.bvh.raycastFirst(ray, FrontSide, 0, y < -30 ? 14 : 120) ? 0 : 1; // the forest hangs over the prison
+    s = collision.bvh.raycastFirst(ray, FrontSide, 0, y < -30 ? 14 : 34) ? 0 : 1; // the forest hangs over the prison, and the arena over both
     for (let i = 0; s > 0.25 && y > -30 && i < leaves.length; i++) {
       a.subVectors(leaves[i].at, o);
       const along = a.dot(SUN);
@@ -595,9 +679,17 @@ function bakeLight({ collision, positions, colors, leaves }) {
   };
   const out = new Float32Array(colors.length), { hole, ceiling, half } = WARDROBE;
   /** Below ground the sky fades away and lamps take over. Returns the share of the sky and fills `glow`. */
-  const glow = [0, 0, 0];
+  const glow = [0, 0, 0], lanterns = Array.from({ length: START.boxes }, (_, i) => v3(boxAt(i).x, ARENA_Y + START.height - 0.35, boxAt(i).z));
   const indoors = (x, y, z) => {
     glow.fill(0);
+    if (y > 40) {
+      // A lamp in every box of the arena.
+      const near = y < ARENA_Y + START.height + 0.01 && lanterns.find((at) => Math.hypot(at.x - x, at.z - z) < 2.6);
+      if (!near) return 1;
+      const d = o.subVectors(near, a.set(x, y, z)).lengthSq(), lamp = (Math.max(0, o.dot(n) / Math.sqrt(d)) + 0.1) / (1 + d * 0.3);
+      [1, 0.78, 0.5].forEach((v, i) => (glow[i] = v * lamp * 0.95));
+      return 1;
+    }
     if (y > -0.5 || y < -30 || Math.abs(x) > half + 0.5 || z < hole.from - 0.4 || z > WARDROBE.back + 0.5) return 1;
     let lamp = 0;
     for (const at of LAMPS) {
@@ -617,7 +709,8 @@ function bakeLight({ collision, positions, colors, leaves }) {
     const sky = 0.5 + 0.5 * n.y;
     for (let k = 0; k < 9; k += 3) {
       const s = sun > 0 ? 0.42 * sun * sunlight(positions[i + k], positions[i + k + 1], positions[i + k + 2]) : 0;
-      const [r, g, bl] = drab(colors[i + k], colors[i + k + 1], colors[i + k + 2]).map((v) => (positions[i + 1] < -30 ? v * 1.5 : v)); // grey prison walls need more light
+      const rgb = [colors[i + k], colors[i + k + 1], colors[i + k + 2]];
+      const [r, g, bl] = positions[i + 1] > 40 ? rgb : drab(...rgb).map((v) => (positions[i + 1] < -30 ? v * 1.5 : v)); // grey prison walls need more light
       const open = indoors(positions[i + k], positions[i + k + 1], positions[i + k + 2]);
       out[i + k] = r * ((0.15 + 0.15 * sky) * open + s + glow[0]);
       out[i + k + 1] = g * ((0.155 + 0.17 * sky) * open + s * 0.98 + glow[1]);
@@ -706,13 +799,15 @@ function instances(geometry, material, list) {
   return mesh;
 }
 
-/** Both maps, and the materials that night dims: { forest, prison, sky, materials }. */
+/** All maps, and the materials that night dims: { forest, prison, arena, sky, materials }. */
 export function createWorldView(data) {
-  const view = new Group(), prison = new Group();
+  const view = new Group(), prison = new Group(), arena = new Group();
   const ground = new MeshBasicMaterial({ vertexColors: true, map: grainTexture() });
   const lit = { positions: data.positions, colors: bakeLight(data) };
   view.add(...staticMeshes(lit, 0, data.prisonAt * 9, ground));
-  prison.add(...staticMeshes(lit, data.prisonAt * 9, data.positions.length, ground));
+  prison.add(...staticMeshes(lit, data.prisonAt * 9, data.arenaAt * 9, ground));
+  arena.add(...staticMeshes(lit, data.arenaAt * 9, data.paneAt * 9, ground));
+  arena.add(...staticMeshes(lit, data.paneAt * 9, data.positions.length, new MeshBasicMaterial({ color: 0xa9d4e6, transparent: true, opacity: 0.07, depthWrite: false })));
 
   const plain = new MeshBasicMaterial({ vertexColors: true });
   view.add(instances(shaded(new IcosahedronGeometry(1, 1), 0x6f7f78, 0xffffff), plain, data.leaves.map(({ at, size, color }) => ({ at, scale: v3(size, size * 0.72, size), yaw: rnd(0, 6), color }))));
@@ -765,5 +860,5 @@ export function createWorldView(data) {
   dome.setAttribute('color', new BufferAttribute(new Float32Array(colors), 3));
   const sky = new Mesh(dome, new MeshBasicMaterial({ vertexColors: true, side: BackSide, fog: false, depthWrite: false }));
   sky.renderOrder = 1; // after the opaque world, so hidden sky pixels are never shaded
-  return { forest: view, prison, sky, materials: [ground, plain, sky.material] };
+  return { forest: view, prison, arena, sky, materials: [ground, plain, sky.material] };
 }

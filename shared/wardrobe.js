@@ -8,6 +8,6 @@ export const WARDROBE = { hole: { x: line(48), from: line(53), to: line(60) }, f
 export const MIRROR = { z: WARDROBE.back - 0.06, y: WARDROBE.floor + 1.2, w: 2.6, h: 2 };
 
 /** Stands beside the mirror, in the order of ACCESSORIES. */
-export const STANDS = [-2.5, 2.5].map((x) => ({ x, z: 25.2, top: WARDROBE.floor + 0.5 }));
+export const STANDS = [-2.5, 2.5, 3.9].map((x) => ({ x, z: 25.2, top: WARDROBE.floor + 0.5 }));
 
 export const overHole = (x, z, slack = 0) => Math.abs(x) < WARDROBE.hole.x + slack && z > WARDROBE.hole.from - slack && z < WARDROBE.hole.to + slack;

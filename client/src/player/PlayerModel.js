@@ -10,6 +10,7 @@ import capuchinUrl from '../assets/capuchin.glb?url';
 import { comesOff, partAt, takes } from '../../../shared/cuts.js';
 import { ACCESSORIES, CRYSTAL, GOLDEN, plainColor } from '../../../shared/protocol.js';
 import { MAX_WOUNDS, PART } from '../../../shared/weapons.js';
+import { crownFor } from './crown.js';
 import { headingOf } from './Player.js';
 import { MAX_CUTS, damageable } from './damageShader.js';
 import { solidOf } from './solid.js';
@@ -74,7 +75,7 @@ const restBasis = new Matrix4();
 const inverse = new Matrix4();
 
 const assets = {};
-const CROWN = v(0, 0.45, 0); // the part of the head that hats and glasses sit on
+const SCALP = v(0, 0.45, 0); // the part of the head that hats and glasses sit on
 
 /** name -> { geometry, material, middle, bottom }, modelled on the resting gorilla's head, with the head's joint as origin. */
 export const accessories = {};
@@ -86,6 +87,10 @@ export async function loadPlayerModels() {
   await Promise.all(Object.entries(KINDS).map(async ([kind, spec]) => (assets[kind] = prepare(kind, spec, (await (files[spec.url] ??= new GLTFLoader().loadAsync(spec.url))).scene))));
   const { scene } = await worn, material = new MeshPhongMaterial({ vertexColors: true, shininess: 90, specular: 0x777777, side: DoubleSide });
   for (const name of ACCESSORIES) {
+    if (name === 'crown') {
+      accessories.crown = { ...crownFor(1), material };
+      continue;
+    }
     const { x, y, z } = assets.gorilla.pivots.head, geometry = scene.getObjectByName(name).geometry.translate(-x, -y, -z);
     const box = new Box3().setFromBufferAttribute(geometry.getAttribute('position'));
     accessories[name] = { geometry, material, middle: box.getCenter(new Vector3()), bottom: box.min.y };
@@ -209,6 +214,7 @@ export class PlayerModel {
   jaw = 0; // how far a monster's mouth is open
   #walk = { at: new Vector3(), time: 0, pace: 0, stride: 0 }; // for its tentacles
   wear = 0; // accessories, one bit each
+  wins = 0; // in the arena, which the crown shows
   fillings = []; // what closes a piece that is open at both ends
   #on = false;
 
@@ -275,10 +281,13 @@ export class PlayerModel {
     return [...this.meshes, ...this.worn, ...this.fillings];
   }
 
-  setWear(wear) {
-    this.wear = wear;
-    const bare = !this.#on || !this.worn.length || this.hidden(CROWN);
-    this.worn.forEach((mesh, i) => (mesh.visible = !bare && Boolean(wear & (1 << i))));
+  setWear(wear, wins = this.wins) {
+    Object.assign(this, { wear, wins });
+    const bare = !this.#on || !this.worn.length || this.hidden(SCALP);
+    this.worn.forEach((mesh, i) => {
+      mesh.visible = !bare && Boolean(wear & (1 << i));
+      if (mesh.visible && ACCESSORIES[i] === 'crown') mesh.geometry = crownFor(wins).geometry;
+    });
   }
 
   /** Is this resting point gone from this model? */
@@ -355,6 +364,7 @@ export class PlayerModel {
     twin.inherit(this, piece);
     twin.jaw = this.jaw;
     twin.wear = this.wear;
+    twin.wins = this.wins;
     for (const name of this.asset.names) twin.#bones[name].matrixWorld.copy(this.#bones[name].matrixWorld);
     twin.visible = true;
     return twin;

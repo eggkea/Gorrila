@@ -61,11 +61,11 @@ export class Combat {
   /** `aim` is how the weapon sits in that hand, which depends on the controller. */
   #grab(player, { w: index, hand, aim }) {
     const w = Number.isInteger(index) ? this.weapons[index] : null;
-    if (!w || w.holder >= 0 || player.body.dead || player.role === 'monster' || !player.lastHead || (hand !== 0 && hand !== 1) || player.body.cuts[hand]) return;
+    if (!w || w.holder >= 0 || player.body.dead || player.role === 'monster' || player.role === 'watcher' || !player.lastHead || (hand !== 0 && hand !== 1) || player.body.cuts[hand]) return;
     if (this.weapons.some((o) => o.holder === player.id && o.hand === hand)) return;
     if (w.issued >= 0 ? w.issued !== player.id : false) return;
     if (w.issued < 0) {
-      const home = homeOf(this.room.round.zone, index);
+      const home = homeOf(this.room.round.zone, index, this.room.round.deal);
       const at = w.rest ? { x: w.rest.p[0], y: w.rest.p[1], z: w.rest.p[2] } : home;
       if (!at || distance(player.lastHands[hand], at) > GRAB_REACH + REACH_SLACK) return;
     }
@@ -74,6 +74,7 @@ export class Combat {
   }
 
   give(player, index, hand, aim) {
+    if (WEAPONS[index].fire) player.drew = true;
     Object.assign(this.weapons[index], { holder: player.id, hand, aim, rest: null, issued: -1 });
     this.room.broadcast({ t: 'grab', w: index, id: player.id, hand, aim });
   }
@@ -141,6 +142,7 @@ export class Combat {
       if (count < 1) return;
       body.shots -= count;
     }
+    if (weapon.fire) return this.damage(target, { by: player, weapon: msg.w, part, amount: weapon.damage, at, dir, blunt: true, burst: true, fire: true }, now);
     // The plane a blade moved in, across the resting body.
     const normal = weapon.kind === 'melee' && !weapon.blunt ? vector(msg.plane, 1.01) : null;
     const plane = normal && Math.hypot(...normal) > 0.5 ? normal : null;
@@ -208,10 +210,10 @@ export class Combat {
   }
 
   /**
-   * burst: they come apart completely. plane: the normal of the blade's path, if there was one. severs: it goes right through. rough: torn, not cut.
+   * burst: they come apart completely, with `fire` in flames. plane: the normal of the blade's path, if there was one. severs: it goes right through. rough: torn, not cut.
    * w is null for hits without a weapon (falls, claws).
    */
-  damage(target, { by = null, weapon = null, part, amount, at, dir, blunt = false, count = 1, plane = null, severs = false, rough = 0, burst = false }, now) {
+  damage(target, { by = null, weapon = null, part, amount, at, dir, blunt = false, count = 1, plane = null, severs = false, rough = 0, burst = false, fire = false }, now) {
     const victim = target.body, arm = armOf(part), monster = target.role === 'monster';
     if (target.powers.god) return;
     if (by?.powers.might) amount = 1e6;
@@ -241,7 +243,7 @@ export class Combat {
       victim.wounds.push({ id: wound, at: cut.plane, arm, rate: STUMP_BLEED, until: Infinity });
     }
     this.room.broadcast({ t: 'hit', to: target.id, by: by?.id ?? null, w: weapon, part, at, d: dir, hp: Math.ceil(victim.hp), cut, blunt, n: count, plane, wound });
-    if (victim.hp <= 0) this.#kill(target, dir, part, now, burst);
+    if (victim.hp <= 0) this.#kill(target, dir, part, now, burst, fire);
   }
 
   /** A band-aid on one wound, your own or someone else's. */
@@ -257,13 +259,13 @@ export class Combat {
     this.#sendHome(index);
   }
 
-  #kill(target, dir, part, now, burst = false) {
+  #kill(target, dir, part, now, burst = false, fire = false) {
     const { body } = target;
     body.dead = true;
     body.respawnAt = now + RESPAWN_MS;
     const killer = this.room.players.get(body.attacker);
     if (killer && killer !== target) killer.kills++;
-    this.room.broadcast({ t: 'die', id: target.id, by: killer?.id ?? null, kills: killer?.kills ?? 0, d: dir, part, burst });
+    this.room.broadcast({ t: 'die', id: target.id, by: killer?.id ?? null, kills: killer?.kills ?? 0, d: dir, part, burst, fire });
     this.room.round.onDeath(target, now);
   }
 

@@ -4,7 +4,13 @@ export const MODES = [
   { id: 'monster', name: 'MONSTER', about: 'One of you becomes a monster for 2 minutes.', players: 2 },
   { id: 'cops', name: 'PRISON AI', about: 'Everyone escapes from 3 computer cops.', players: 1 },
   { id: 'prison', name: 'PRISON VS', about: '2 players are cops, the rest must escape.', players: 2 },
+  { id: 'arena', name: 'ARENA', about: '3 weapons each. The last one alive wins a crown.', players: 2 },
 ];
+export const ARENA_MS = 300_000;
+export const ARM_MS = 8000; // nobody can be hurt while everyone takes their weapons
+export const CHEER_MS = 6000;
+export const SWORD_WINS = 5; // for a fire sword, and again after dying with it
+export const SWORD_CHANCE = 0.04; // that one of a box's three weapons is one
 export const LOBBY_MS = 15_000;
 export const CHOOSE_MS = 12_000;
 export const HUNT_MS = 120_000;

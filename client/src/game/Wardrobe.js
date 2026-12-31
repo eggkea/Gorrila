@@ -1,6 +1,7 @@
 import { CanvasTexture, Mesh, MeshBasicMaterial, PlaneGeometry, Quaternion, SphereGeometry, SRGBColorSpace, Vector3 } from 'three';
-import { ACCESSORIES, bodyOf } from '../../../shared/protocol.js';
+import { ACCESSORIES, CROWN, HAT, bodyOf } from '../../../shared/protocol.js';
 import { MIRROR, STANDS, WARDROBE } from '../../../shared/wardrobe.js';
+import { crownFor } from '../player/crown.js';
 import { newPose } from '../player/Player.js';
 import { PlayerModel, accessories } from '../player/PlayerModel.js';
 import { settings } from '../settings.js';
@@ -34,8 +35,13 @@ export class Wardrobe {
     for (const place of LAMPS) scene.add(Object.assign(new Mesh(lamp, glow), { name: 'lamp' }).translateX(place.x).translateY(place.y + 0.2).translateZ(place.z));
     const { hole } = WARDROBE, high = groundHeight(0, hole.from) + 3.12;
     scene.add(this.#sign('WARDROBE', 2.6, 0.5, [0, high, hole.from - 0.38]));
-    STANDS.forEach(({ x, z, top }, i) => scene.add(this.#sign(['SUNGLASSES', 'TOP HAT'][i], 0.42, 0.081, [x, top - 0.1, z - 0.15])));
-
+    const label = (text, { x, z, top }) => {
+      const sign = this.#sign(text, 0.42, 0.081, [x, top - 0.1, z - 0.15]);
+      scene.add(sign);
+      return sign;
+    };
+    ['SUNGLASSES', 'TOP HAT'].forEach((text, i) => label(text, STANDS[i]));
+    this.crownSigns = ['WIN THE ARENA', 'CROWN'].map((text) => label(text, STANDS[2]));
 
     // The mirror is a window onto a copy of the player behind the wall. Drawn first: its backdrop, the copy, and then the
     // depth of the glass alone, which keeps the wall behind it from covering the copy.
@@ -72,18 +78,22 @@ export class Wardrobe {
 
   /** What is worn is not on its stand. */
   show() {
-    const { wear, color } = settings.get(), kind = bodyOf({ color });
-    this.items.forEach(({ item }, i) => (item.visible = !(wear & (1 << i))));
+    const { wear, color, wins } = settings.get(), kind = bodyOf({ color });
+    this.items.forEach(({ item }, i) => (item.visible = !(wear & (1 << i)) && (wins > 0 || 1 << i !== CROWN)));
+    this.items[ACCESSORIES.indexOf('crown')].item.geometry = crownFor(wins).geometry;
+    this.crownSigns.forEach((sign, won) => (sign.visible = won === Number(wins > 0)));
     if (this.twin?.kind !== kind) {
       this.twin?.dispose();
       this.twin = new PlayerModel(this.scene, color, { kind });
       for (const mesh of this.twin.everything) mesh.renderOrder = -2;
     }
-    this.twin.setWear(wear);
+    this.twin.setWear(wins ? wear : wear & ~CROWN, wins);
   }
 
   #take(i, hand) {
-    settings.set({ wear: settings.get().wear ^ (1 << i) });
+    const bit = 1 << i, { wear, wins } = settings.get(), other = { [HAT]: CROWN, [CROWN]: HAT }[bit] ?? 0; // one head, one hat
+    if (bit === CROWN && !wins) return;
+    settings.set({ wear: (wear ^ bit) & ~(wear & bit ? 0 : other) });
     this.onTake(hand, this.items[i].center);
   }
 

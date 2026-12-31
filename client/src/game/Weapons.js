@@ -93,8 +93,8 @@ export class Weapons {
   // --- what the server says -------------------------------------------------------------------------------------
 
   /** Everything back in place, then the room's current state. */
-  sync(list, zone = this.zone) {
-    this.zone = zone;
+  sync(list, { zone, deal }) {
+    Object.assign(this, { zone, deal });
     this.issued = -1;
     this.mine.fill(-1);
     this.items.forEach((_, i) => this.#home(i));
@@ -143,7 +143,7 @@ export class Weapons {
   }
 
   #home(w) {
-    const home = homeOf(this.zone, w), item = this.items[w];
+    const home = homeOf(this.zone, w, this.deal), item = this.items[w];
     Object.assign(item, { holder: null, rest: null, fly: null, gone: !home });
     this.mesh.setVisibleAt(w, Boolean(home));
     if (!home) return;
@@ -176,6 +176,7 @@ export class Weapons {
       item.kick = Math.max(0, item.kick - dt * 7);
       if (item.holder !== null) this.#place(w);
       else if (item.fly) this.#fly(w, dt);
+      if (WEAPONS[w].fire) this.#burn(w, dt);
     });
     for (const t of this.tracers) {
       if (t.life <= 0) continue;
@@ -185,6 +186,13 @@ export class Weapons {
     }
     if (!dt) return;
     hands.forEach((hand, i) => this.#control(i, hand, view, dt));
+  }
+
+  /** Fire runs along the blade, more of it in a hand. */
+  #burn(w, dt) {
+    const item = this.items[w], blade = -this.muzzles[w].z;
+    item.fuel = Math.min(6, (item.fuel ?? 0) + dt * (item.holder === null ? 14 : 55));
+    for (; item.fuel >= 1; item.fuel--) this.game.flames.lick(p.set(0, 0, -blade * (0.1 + 0.9 * Math.random())).applyQuaternion(item.q).add(item.p), 0.055, { life: 0.4 });
   }
 
   /** Put a held weapon into its holder's hand. */
