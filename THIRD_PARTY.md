@@ -34,8 +34,9 @@ the project owner. The download contained no author or license information.
 `client/src/assets/weapons.glb` is converted from "Weapons Pack" (`weapons-pack-lowpoly-pro.zip`), supplied by the project owner:
 30 models, reduced to at most 760 triangles each. The download contained no author or license information. It also holds the
 boxing glove from `boxing-gloves-right-handed.zip`, supplied by the project owner, again without author or license information.
-The band-aid is original. The acid blaster is from `custom-acid-blaster.zip`, supplied by the project owner, reduced to 2607
-triangles. The download contained no author or license information.
+The band-aid is original. The grenade and the grenade launcher are from `low-poly-mk2-grenade.zip` and
+`ps1-style-grenade-launcher.zip`, supplied by the project owner, reduced or recolored to fit. The downloads contained no author or
+license information.
 
 `client/src/assets/boss.glb` and `boss.jpg`: This work is based on
 "[CAPUCHIN BOSS MODEL](https://sketchfab.com/3d-models/capuchin-boss-model-9d2444bf7ce8477d8028cf9f792fc36f)" by
@@ -47,8 +48,6 @@ triangles. The download contained no author or license information.
 [CapuchinMonster](https://sketchfab.com/SpaceIsFelipe), licensed under
 [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/). Changed: fewer triangles, new skeleton, new golden and crystal materials.
 
-`client/src/assets/acid.glb` is converted from `acid-capuchin.zip`, supplied by the project owner, with fewer triangles and a new
-skeleton. The download contained no author or license information.
 
 `client/src/assets/crystal.glb` and `grinner.glb` are converted from `crystal-gilla-monster-rigged.zip` and
 `monster--grinner-gilla.zip`, supplied by the project owner, with fewer triangles and a new skeleton. The downloads contained no

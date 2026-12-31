@@ -1,7 +1,6 @@
-import { CanvasTexture, Mesh, MeshBasicMaterial, MeshLambertMaterial, PlaneGeometry, Quaternion, SphereGeometry, SRGBColorSpace, Vector3 } from 'three';
-import { ACCESSORIES, ACID, bodyOf } from '../../../shared/protocol.js';
-import { FIGURE, MIRROR, STANDS, WARDROBE } from '../../../shared/wardrobe.js';
-import { weaponIndex } from '../../../shared/weapons.js';
+import { CanvasTexture, Mesh, MeshBasicMaterial, PlaneGeometry, Quaternion, SphereGeometry, SRGBColorSpace, Vector3 } from 'three';
+import { ACCESSORIES, bodyOf } from '../../../shared/protocol.js';
+import { MIRROR, STANDS, WARDROBE } from '../../../shared/wardrobe.js';
 import { newPose } from '../player/Player.js';
 import { PlayerModel, accessories } from '../player/PlayerModel.js';
 import { settings } from '../settings.js';
@@ -12,16 +11,15 @@ const FLOAT = 0.08; // above the stand
 const REACH = 3.6; // for the desktop's crosshair
 const HALF_TURN = new Quaternion(0, 1, 0, 0);
 
-const UPWARD = new Vector3(0, 1, 0);
 const at = new Vector3();
 
-/** Accessories to take from their stands, a figure of the acid capuchin to become, and a mirror to look at it all in. */
+/** Accessories to take from their stands, and a mirror to look at them in. */
 export class Wardrobe {
-  #near = [...STANDS, FIGURE].map(() => [false, false]);
+  #near = STANDS.map(() => [false, false]);
   #pose = newPose();
 
   /** @param onTake called with the hand that took or put back something (-1 on desktop) and where */
-  constructor(scene, onTake, { geometries, map }) {
+  constructor(scene, onTake) {
     this.scene = scene;
     this.onTake = onTake;
     this.items = STANDS.map(({ x, z, top }, i) => {
@@ -29,16 +27,15 @@ export class Wardrobe {
       item.position.set(x - middle.x, top + FLOAT - bottom, z - middle.z);
       const center = new Vector3(x, top + FLOAT + middle.y - bottom, z);
       scene.add(item);
-      return { shown: [item], center, bit: 1 << i, reach: 1 };
+      return { item, center };
     });
-    this.items.push(this.#figure(geometries[weaponIndex('AcidBlaster')], new MeshLambertMaterial({ map })));
 
     const lamp = new SphereGeometry(0.13, 8, 6), glow = new MeshBasicMaterial({ color: 0xffd99a, fog: false });
     for (const place of LAMPS) scene.add(Object.assign(new Mesh(lamp, glow), { name: 'lamp' }).translateX(place.x).translateY(place.y + 0.2).translateZ(place.z));
     const { hole } = WARDROBE, high = groundHeight(0, hole.from) + 3.12;
     scene.add(this.#sign('WARDROBE', 2.6, 0.5, [0, high, hole.from - 0.38]));
     STANDS.forEach(({ x, z, top }, i) => scene.add(this.#sign(['SUNGLASSES', 'TOP HAT'][i], 0.42, 0.081, [x, top - 0.1, z - 0.15])));
-    scene.add(this.#sign('ACID CAPUCHIN', 0.9, 0.13, [FIGURE.x, FIGURE.top - 0.12, FIGURE.z - FIGURE.r - 0.01]));
+
 
     // The mirror is a window onto a copy of the player behind the wall. Drawn first: its backdrop, the copy, and then the
     // depth of the glass alone, which keeps the wall behind it from covering the copy.
@@ -55,21 +52,6 @@ export class Wardrobe {
     this.show();
   }
 
-  /** It stands on its block with the blaster in its hand. */
-  #figure(geometry, material) {
-    const model = new PlayerModel(this.scene, 0, { kind: 'acid' }), pose = newPose(), [head, left, right] = pose.parts, blaster = new Mesh(geometry, material);
-    head.q.setFromAxisAngle(UPWARD, 0.45); // looks at whoever comes in
-    head.p.set(FIGURE.x, FIGURE.top + 0.5, FIGURE.z);
-    right.p.set(0.22, -0.24, -0.34).applyQuaternion(head.q).add(head.p);
-    left.p.set(-0.33, -0.42, -0.12).applyQuaternion(head.q).add(head.p);
-    right.q.copy(head.q);
-    left.q.copy(head.q);
-    model.setPose(pose);
-    blaster.position.copy(right.p);
-    blaster.quaternion.copy(head.q);
-    this.scene.add(blaster);
-    return { shown: [...model.meshes, blaster], center: head.p.clone().setY(head.p.y - 0.2), bit: ACID, reach: 1.7 };
-  }
 
   #sign(text, w, h, position) {
     const canvas = Object.assign(document.createElement('canvas'), { width: 512, height: Math.round((512 * h) / w) }), g = canvas.getContext('2d');
@@ -90,8 +72,8 @@ export class Wardrobe {
 
   /** What is worn is not on its stand. */
   show() {
-    const { wear, color } = settings.get(), kind = bodyOf({ role: null, color, wear });
-    for (const { shown, bit } of this.items) for (const mesh of shown) mesh.visible = !(wear & bit);
+    const { wear, color } = settings.get(), kind = bodyOf({ color });
+    this.items.forEach(({ item }, i) => (item.visible = !(wear & (1 << i))));
     if (this.twin?.kind !== kind) {
       this.twin?.dispose();
       this.twin = new PlayerModel(this.scene, color, { kind });
@@ -101,15 +83,15 @@ export class Wardrobe {
   }
 
   #take(i, hand) {
-    settings.set({ wear: settings.get().wear ^ this.items[i].bit });
+    settings.set({ wear: settings.get().wear ^ (1 << i) });
     this.onTake(hand, this.items[i].center);
   }
 
   /** Desktop: take or put back what is under the crosshair. */
   click(origin, direction) {
-    const i = this.items.findIndex(({ center, reach }) => {
+    const i = this.items.findIndex(({ center }) => {
       const along = at.subVectors(center, origin).dot(direction);
-      return along > 0 && along < REACH && at.addScaledVector(direction, -along).length() < 0.22 * reach;
+      return along > 0 && along < REACH && at.addScaledVector(direction, -along).length() < 0.22;
     });
     if (i >= 0) this.#take(i, -1);
     return i >= 0;
@@ -121,10 +103,10 @@ export class Wardrobe {
     for (const pane of this.panes) pane.visible = inside;
     this.twin.visible = false;
     if (!inside) return;
-    if (touching) this.items.forEach(({ center, reach }, i) => hands.forEach((hand, side) => {
+    if (touching) this.items.forEach(({ center }, i) => hands.forEach((hand, side) => {
       const d = hand.p.distanceTo(center), near = this.#near[i];
-      if (d < TOUCH * reach && !near[side]) this.#take(i, side);
-      near[side] = d < (near[side] ? LEAVE : TOUCH) * reach;
+      if (d < TOUCH && !near[side]) this.#take(i, side);
+      near[side] = d < (near[side] ? LEAVE : TOUCH);
     }));
     if (model.asset.monster || !model.meshes[0].visible) return; // the dead have no reflection
     // Mirrored in z. A reflection turned inside out in x is a rotation again, and bodies are the same on both sides.

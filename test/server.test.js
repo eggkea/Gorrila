@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { Vector3 } from 'three';
 import WebSocket from 'ws';
+import { groundHeight } from '../client/src/game/World.js';
 import { createGameServer } from '../server/index.js';
 import { validPose } from '../server/players.js';
-import { ACID, COLORS, CRYSTAL, GOLDEN, POSE_BYTES, SPAWN, bodyOf, cleanColor, cleanWear, cleanName, cleanRoom, readPose, writePose } from '../shared/protocol.js';
+import { COLORS, CRYSTAL, GOLDEN, POSE_BYTES, SPAWN, bodyOf, cleanColor, cleanWear, cleanName, cleanRoom, readPose, writePose } from '../shared/protocol.js';
 
 const Q = { x: 0, y: 0, z: 0, w: 1 };
 const poseAt = (x, y, z, reach = 0.5) => ({ flags: 1, parts: [{ p: { x, y, z }, q: Q }, { p: { x: x - reach, y, z }, q: Q }, { p: { x: x + reach, y, z }, q: Q }] });
@@ -191,7 +193,7 @@ test('weapons, damage, dismemberment, death and respawn are decided by the serve
 });
 
 const { comesOff, makeCut, partAt } = await import('../shared/cuts.js');
-const { homeOf, PART, WEAPONS, weaponIndex } = await import('../shared/weapons.js');
+const { FUSE_MS, homeOf, MAX_HP, PART, RESPAWN_MS, WEAPONS, weaponIndex } = await import('../shared/weapons.js');
 const { DAY_MS, NIGHT_MS, HUNT_MS, LOBBY_MS, MONSTERS } = await import('../shared/modes.js');
 const referee = new (await import('../server/referee.js')).Referee();
 const { EDGES, NODES, PRISONER_SPAWNS, PRISON_Y, clear } = await import('../shared/prison.js');
@@ -350,42 +352,87 @@ test('monster mode: the boss drags everyone nearby in', async () => {
   assert.deepEqual([round.phase, boss.role], ['lobby', null]);
 });
 
-test('acid capuchins: a blaster of their own that melts, only outside of roles', async () => {
-  const { room, players: [a, b], last, run, say, stand, sent, t } = await setup(['A', 'B']);
-  const { combat, round } = room, blaster = weaponIndex('AcidBlaster');
-  const turn = (player, wear) => (player.setProfile('A', 0, wear), round.outfit(player));
-  const near = () => (stand(a, 10, 1, 4), stand(b, 11, 1, 4));
-  near();
-  say(b, { t: 'grab', w: blaster, hand: 0, aim: [0, 0, 0, 1] });
-  assert.equal(last('grab'), undefined, 'not for everyone');
-  turn(a, ACID | 1);
-  assert.deepEqual(sent.findLast((m) => m.t === 'issue'), { to: 'A', t: 'issue', w: blaster });
-  say(a, { t: 'grab', w: blaster, hand: 1, aim: [0, 0, 0, 1] });
-  assert.equal(combat.weapons[blaster].holder, a.id);
-  say(a, { t: 'drop', w: blaster, from: [0, 1, 0], v: [0, 0, 0], p: [0, 0.5, 0], yaw: 0 });
-  assert.deepEqual([combat.weapons[blaster].holder, combat.weapons[blaster].issued], [-1, a.id], 'put away, still theirs');
+test('punches: a capuchin knocks others back, a monster tears them apart', async () => {
+  const { room, players: [a, b], last, run, say, stand, log, t } = await setup(['A', 'B']);
+  const { round } = room, punch = (from, to, more) => say(from, { t: 'punch', to: to.id, hand: 1, part: PART.torso, at: [0, 0.1, -0.1], d: [1, 0, 0], speed: 5, ...more });
+  t.now += 4000;
+  stand(a, 10, 1, 4);
+  stand(b, 11, 1, 4);
+  punch(a, b);
+  const { v } = last('shove');
+  assert.ok(last('shove').id === b.id && v[0] > 5 && v[1] > 2 && b.body.hp === MAX_HP, 'away from the fist, unhurt');
+  assert.ok(b.body.shovedUntil > t.now, 'and the anticheat knows');
+  log.length = 0;
+  punch(a, b);
+  assert.equal(last('shove'), undefined, 'not twice at once');
+  t.now += 500;
+  stand(b, 18, 1, 4);
+  punch(a, b);
+  punch(a, b, { hand: 0, part: 9 });
+  assert.equal(last('shove'), undefined, 'arms are only so long');
 
-  combat.damage(b, { by: a, weapon: blaster, part: PART.torso, amount: 9, at: [0, 0, -0.1], dir: [1, 0, 0] }, t.now);
-  const { hp } = b.body;
-  assert.equal(b.body.wounds.length, 0, 'acid leaves nothing to bandage');
-  run(1000);
-  assert.ok(b.body.hp < hp - 7 && b.body.hp > hp - 13, 'it goes on burning');
-  run(4000);
-  const healed = b.body.hp;
-  run(1000);
-  assert.equal(b.body.hp, healed, 'and stops');
-  combat.damage(b, { by: a, weapon: blaster, part: PART.torso, amount: 200, at: [0, 0, -0.1], dir: [1, 0, 0] }, t.now);
-  assert.equal(last('die').melt, true);
-  turn(a, 1);
-  assert.equal(combat.weapons[blaster].issued, -1, 'gone with the skin');
+  say(a, { t: 'mode', mode: 'monster' });
+  run(LOBBY_MS + 100);
+  const boss = room.players.get(round.monster.id), prey = boss === a ? b : a;
+  say(boss, { t: 'pick', kind: 'boss' });
+  t.now += 4000;
+  stand(boss, 0, 1.2, 14, 1);
+  stand(prey, 1, 1, 14);
+  punch(prey, boss);
+  assert.equal(last('shove'), undefined, 'monsters do not budge');
+  prey.powers.god = true;
+  punch(boss, prey);
+  assert.equal(prey.body.dead, false, 'nor do the invincible');
+  prey.powers.god = false;
+  t.now += 500;
+  punch(boss, prey);
+  assert.deepEqual([prey.body.dead, last('die').id, last('die').by, last('die').burst], [true, prey.id, boss.id, true]);
 });
 
-test('forms: skins are colors, acid is worn, roles come first', () => {
+test('explosions: grenades after their fuse, rounds on impact, by distance', async () => {
+  const { room, players: [a, b, c], last, run, say, stand, log, t } = await setup(['A', 'B', 'C']);
+  const { combat } = room, grenade = weaponIndex('Grenade'), launcher = weaponIndex('GrenadeLauncher');
+  const y = groundHeight(10, 20) + 1, on = (p, x, z) => stand(p, x, groundHeight(x, z) + 0.8, z);
+  const toss = (lit) => (combat.give(a, grenade, 1, [0, 0, 0, 1]), say(a, { t: 'drop', w: grenade, from: [10, y, 20], v: [0, 3, 6], p: [10, y, 20], yaw: 0, lit }));
+  t.now += 4000;
+  on(a, 10, 18);
+  toss(false);
+  run(FUSE_MS + 200);
+  assert.equal(last('boom'), undefined, 'put down with its pin in');
+  combat.weapons[grenade].rest = null;
+  toss(true);
+  const [x, , z] = last('drop').p;
+  assert.ok(z > 22, 'it lies where the map stops it, whatever the thrower says');
+  on(b, x + 1.5, z + 0.5);
+  on(c, x, z + 6);
+  run(FUSE_MS - 300);
+  assert.equal(last('boom'), undefined);
+  run(500);
+  assert.ok(Math.hypot(last('boom').at[0] - x, last('boom').at[2] - z) < 0.02 && last('home').w === grenade);
+  assert.deepEqual([b.body.dead, last('die').burst, last('die').by, a.kills], [true, true, a.id, 1], 'torn apart close by');
+  assert.ok(!c.body.dead && c.body.hp < MAX_HP && log.some((m) => m.t === 'shove' && m.id === c.id), 'hurt and thrown further out');
+
+  run(RESPAWN_MS + 4000);
+  assert.ok(!b.body.dead);
+  on(a, 10, 18);
+  on(b, x + 1.5, z + 0.5);
+  log.length = 0;
+  combat.give(a, launcher, 1, [0, 0, 0, 1]);
+  const way = new Vector3(x, groundHeight(x, z), z).sub(new Vector3(10, y, 20)).normalize().toArray();
+  say(a, { t: 'fire', w: launcher, o: [10, y, 20], d: way });
+  say(a, { t: 'hit', w: launcher, to: b.id, part: PART.head, at: [0, 0.4, 0], d: way, n: 1 });
+  assert.equal(b.body.hp, MAX_HP, 'the round has to get there first');
+  run(600);
+  assert.ok(last('boom') && b.body.dead, 'and goes off where it hits');
+  combat.explode([10, y - 0.7, 18.5], a.id, t.now + 9000);
+  assert.deepEqual([a.body.dead, last('die').id, last('die').by], [true, a.id, a.id], 'too close to its owner');
+});
+
+test('forms: skins are colors, monsters come first', () => {
   assert.deepEqual([GOLDEN, CRYSTAL, 0xffffff].map(cleanColor), [GOLDEN, CRYSTAL, 0xffffff]);
   assert.equal(cleanColor(CRYSTAL + 1), COLORS[0]);
-  assert.equal(cleanWear(255), ACID * 2 - 1);
-  const body = (role, kind, color, wear) => bodyOf({ role, kind, color, wear });
-  assert.deepEqual([body(null, null, GOLDEN, 0), body(null, null, CRYSTAL, 1), body(null, null, GOLDEN, ACID), body('cop', null, 5, ACID), body('monster', 'boss', GOLDEN, ACID)], ['golden', 'glass', 'acid', 'gorilla', 'boss']);
+  assert.equal(cleanWear(255), 3);
+  assert.deepEqual([[null, GOLDEN], [null, CRYSTAL], [null, 5], ['boss', GOLDEN]].map(([kind, color]) => bodyOf({ kind, color })), ['golden', 'glass', 'gorilla', 'boss']);
 });
 
 test('prison with computer cops: they patrol, find, shoot, and see badly at night', async () => {

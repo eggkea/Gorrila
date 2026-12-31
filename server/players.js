@@ -1,6 +1,6 @@
 import { freshBody } from './combat.js';
 import { ROLE_COLORS } from '../shared/modes.js';
-import { ACID, POSE_BYTES, POSE_RATE, SPAWN, cleanColor, cleanName, cleanWear, inBounds, readPose } from '../shared/protocol.js';
+import { POSE_BYTES, POSE_RATE, SPAWN, cleanColor, cleanName, cleanWear, inBounds, readPose } from '../shared/protocol.js';
 
 const MAX_REACH = 1.7; // arm clamp 1.5 m plus slack
 const MAX_SPEED = 30; // m/s; terminal fall is 25
@@ -68,9 +68,6 @@ export class Player {
     return ROLE_COLORS[this.role] ?? this.ownColor;
   }
 
-  get acid() {
-    return this.role === null && Boolean(this.wear & ACID);
-  }
 
   get info() {
     const { id, name, color, wear, kills, role, kind } = this;

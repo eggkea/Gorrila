@@ -31,6 +31,8 @@ export class Player {
   zone = 'forest';
   scale = 1;
   fly = null; // velocity of a player who flies; hands hold on to nothing then
+  walk = null; // { way, tall, jump } of a monster with legs of its own; its hands are free as well
+  #numb = 0; // seconds until the hands hold on again after a shove
   pose = newPose(); // world space, for rendering and the network
   #previous = newTracked();
   #lastTouch = [0, 0];
@@ -56,6 +58,12 @@ export class Player {
     this.loco.scale = this.body.scale = scale;
     this.loco.push = push;
     this.respawn();
+  }
+
+  /** Knocked away: hands on the ground would stop that at once, so they let go for a moment. */
+  shove(velocity) {
+    this.body.velocity.copy(velocity);
+    this.#numb = 0.35;
   }
 
   /** Held by a monster: hang from a point instead of moving by oneself. */
@@ -91,6 +99,8 @@ export class Player {
   advance(steps) {
     const { loco, body, tracked } = this;
     body.fly = this.fly;
+    body.walk = this.walk;
+    this.#numb -= steps * loco.dt;
     for (let s = 1; s <= steps; s++) {
       this.#place(s / steps);
       loco.hands.forEach((h, i) => before[i].copy(h.position));
@@ -114,7 +124,7 @@ export class Player {
     const toWorld = (out, from, to) => out.lerpVectors(from, to, t).multiplyScalar(this.scale).applyQuaternion(this.rotation).add(loco.rig);
     toWorld(loco.head, was.head.p, tracked.head.p);
     tracked.hands.forEach((hand, i) => {
-      loco.hands[i].active = hand.active && !this.lost[i] && !this.fly;
+      loco.hands[i].active = hand.active && !this.lost[i] && !this.fly && !this.walk && this.#numb <= 0;
       toWorld(loco.hands[i].target, was.hands[i].p, hand.p);
     });
   }

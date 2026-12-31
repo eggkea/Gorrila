@@ -6,11 +6,14 @@ import { tmpdir } from 'node:os';
 import { join as path } from 'node:path';
 import WebSocket from 'ws';
 import { Vector3 } from 'three';
+import { Hit } from '../client/src/game/Collision.js';
+import { PlayerBody } from '../client/src/game/Physics.js';
 import { groundHeight } from '../client/src/game/World.js';
 import { Bans, addressOf } from '../server/bans.js';
 import { createGameServer } from '../server/index.js';
 import { KICK_AT, Referee } from '../server/referee.js';
 import { Rooms } from '../server/rooms.js';
+import { MONSTERS } from '../shared/modes.js';
 import { POSE_BYTES, writePose } from '../shared/protocol.js';
 import { PART, weaponIndex } from '../shared/weapons.js';
 import { Sim } from './helpers.js';
@@ -65,6 +68,34 @@ test('honest play raises no suspicion: flailing, climbing and falling all over t
     assert.ok(sent > 100 && worst < 3, `suspicion ${worst.toFixed(1)} (${a.offence}, ${a.offences} times) near ${x},${z}, size ${scale ?? 1}, ${sent} poses`);
     t.diagnostic(`near ${x},${z}, size ${scale ?? 1}: ${worst.toFixed(1)} ${a.offence}`);
   }
+});
+
+test('a boss walks on its tentacles, over steps and slopes, and may', () => {
+  const { walks, tall, scale } = MONSTERS.boss, world = referee.world, dt = 1 / 72;
+  for (const [n, [x, z, dx, dz]] of [[0, 16.5, 0, 1], [1, 16.5, 1, 0.3], [0, 14, -0.7, 0.7], [-12, 4, 1, 0]].entries()) {
+    const body = new PlayerBody(world), head = new Vector3(x, groundHeight(x, z) + 2, z), start = head.clone(), { a } = pair();
+    a.place.scale = body.scale = scale;
+    body.walk = { way: new Vector3(dx, 0, dz).setLength(walks), tall, jump: false };
+    body.reset(head);
+    for (let i = 0; i < 72 * 4; i++) {
+      body.walk.jump = i % 150 === 149;
+      head.add(body.step(dt, head, 0));
+      if (i % 4 === 0 && Math.hypot(head.x, head.z) < 45) a.acceptPose(bytes(head.clone()), 1000 + i * dt * 1000, referee);
+    }
+    assert.ok(head.distanceTo(start) > 3, `walk ${n} got nowhere: ${head.distanceTo(start)}`);
+    assert.equal(a.offences, 0, `walk ${n}: ${a.offence}`);
+    body.walk.way.set(0, 0, 0);
+    body.walk.jump = false;
+    for (let i = 0; i < 72 * 3; i++) head.add(body.step(dt, head, 0));
+    const hit = new Hit();
+    assert.ok(world.sphereCast(head, 0, new Vector3(0, -1, 0), 5, hit) && Math.abs(hit.distance - tall) < 0.1, `walk ${n} stands ${hit.distance} high`);
+  }
+});
+
+test('grenades land where the map stops them', () => {
+  const from = [10, groundHeight(10, 20) + 1, 20], [x, y, z] = referee.lands(from, [0, 3, 6], 5);
+  assert.ok(z > 22 && Math.abs(x - 10) < 0.5 && Math.abs(y - groundHeight(x, z)) < 0.4, `${[x, y, z]}`);
+  assert.ok(referee.lands(from, [0, 3, 6], 0.2)[1] > from[1], 'or still in the air');
 });
 
 test('walls stop cheaters, floating and rushing get noticed', () => {

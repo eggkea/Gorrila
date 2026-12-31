@@ -1,4 +1,5 @@
-import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
+import { Euler, Vector3 } from 'three';
+import { FLAT } from './hands.js';
 
 // Desktop testing drives the same two physical hands as VR: keys only animate where the hands are, and the
 // locomotion physics decides what that does to the body.
@@ -7,8 +8,6 @@ const STRIDE_TIME = 0.52;
 const REACH = 0.8;
 const SLAM_TIME = 0.13;
 
-// WebXR grip orientation of a flat hand: palm down, fingers forward, thumb inward.
-const FLAT = [-1, 1].map((up) => new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(new Vector3(0, up, 0), new Vector3(0, 0, 1), new Vector3(up, 0, 0))));
 
 // The fist around a weapon: thumb up, fingers forward. A blade leans forward from there.
 const FIST = Math.PI / 2, BLADE = 1.05;
@@ -27,7 +26,7 @@ export class DesktopInput {
   scoped = false; // that weapon has a scope: the right button looks through it
   zoom = 1; // turns the mouse slower
   long = 1; // reach of a monster's hand
-  flying = false; // the keys steer in the air instead of moving the arms
+  steering = false; // the keys say where to go (flying, or walking on tentacles) instead of moving the arms
   wish = new Vector3(); // where the keys want to go, relative to the view
   #grabbing = 0;
   #swing = -1;
@@ -94,8 +93,8 @@ export class DesktopInput {
     wish.set(key('KeyD') - key('KeyA'), 0, key('KeyS') - key('KeyW'));
     if (wish.lengthSq() > 0) wish.normalize();
     this.wish.copy(wish).setY(key('Space') - key('KeyC'));
-    const moving = !this.flying && wish.lengthSq() > 0;
-    if (this.flying) this.#slam = -1;
+    const moving = !this.steering && wish.lengthSq() > 0;
+    if (this.steering) this.#slam = -1;
     this.#phase = moving ? (this.#phase + dt / STRIDE_TIME) % 1 : 0;
     if (this.#slam >= 0) {
       this.#slam += dt;
@@ -125,8 +124,9 @@ export class DesktopInput {
         goal.set(0.05, -0.2, -0.5).applyEuler(e.set(this.pitch, 0, 0)); // over to what the right hand holds
         speed = 30;
       } else if (stretched[side]) {
-        // Hold a mouse button to stretch that arm toward the crosshair; look around to pull or push with it.
-        goal.set(side ? 0.12 : -0.12, -0.06, -REACH).applyEuler(e.set(this.pitch, 0, 0));
+        // Hold a mouse button to stretch that arm toward the crosshair, which is also a punch; look around to pull or push with it.
+        goal.set(side ? 0.05 : -0.05, -0.05, -REACH).applyEuler(e.set(this.pitch, 0, 0));
+        speed = 20;
       } else if (this.#slam >= 0) {
         const down = Math.min(1, this.#slam / SLAM_TIME);
         goal.copy(REST[side]).setY(this.#slam < SLAM_TIME ? -0.3 - 0.6 * down : -0.2);

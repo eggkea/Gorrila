@@ -1,5 +1,6 @@
 import { FrontSide, Ray, Vector3 } from 'three';
 import { Hit } from '../client/src/game/Collision.js';
+import { FLY_STEP, flyStep } from '../client/src/game/flight.js';
 import { buildWorld } from '../client/src/game/World.js';
 import { WEAPONS } from '../shared/weapons.js';
 
@@ -60,7 +61,7 @@ export class Referee {
     const { lastHead, trail, body, place } = player;
     // When the pose was probably sent: a burst after a hiccup is spread out over the hiccup.
     player.clock = Math.min(now, Math.max((player.clock || now) + POSE_EVERY, now - MAX_LAG));
-    const carried = Boolean(body.held), free = carried || (body.thrown && now < body.thrown.until);
+    const carried = Boolean(body.held), free = carried || now < body.shovedUntil || (body.thrown && now < body.thrown.until);
     if (!lastHead || (atSpawn && apart(lastHead, head) > 2)) trail.length = 0;
     else if (!carried && !player.carried && !this.clear(lastHead, head)) return this.refuse(player, 'went through a wall', now);
     player.carried = carried;
@@ -85,6 +86,13 @@ export class Referee {
       if (speed > TOP_SPEED * (place.scale > 1 ? 1.6 : 1)) this.suspect(player, 1, 'moves too fast', now);
     }
     return true;
+  }
+
+  /** Where something thrown is after `seconds`, or where it came down before that. */
+  lands(from, v, seconds) {
+    const at = new Vector3(...from), going = new Vector3(...v);
+    for (let left = seconds; left > 0 && !flyStep(this.world, at, going); left -= FLY_STEP);
+    return at.toArray().map((n) => Math.round(n * 1000) / 1000);
   }
 
   /** Does the shot start at the shooter? */

@@ -6,6 +6,8 @@ export const HEAD_RADIUS = 0.15;
 const BODY_RADIUS = 0.15;
 const FRICTION = 0.6; // PhysX default; the reference rig assigns no physic material
 const MAX_FALL = 25;
+const JUMP = 9; // m/s, of whoever walks
+const DOWN = new Vector3(0, -1, 0);
 const MAX_STEP = 0.1; // below every radius, so a sphere's center can never cross a face within one sub-step
 
 // Head sphere plus the reference body capsule (0.24 below / 0.06 behind the head, height 0.5) as three spheres.
@@ -29,6 +31,7 @@ export class PlayerBody {
   grounded = false;
   scale = 1; // monsters are the same body, bigger
   fly = null; // velocity that replaces gravity and momentum
+  walk = null; // { way: velocity, tall: height of the head above the ground, jump }
 
   constructor(world) {
     this.world = world;
@@ -39,11 +42,21 @@ export class PlayerBody {
     this.lastHead.copy(head);
   }
 
+  /** Legs, or tentacles: go where they want to and keep the head at its height, over steps and slopes. */
+  #stride(dt) {
+    const { velocity: v, walk: { way, tall, jump } } = this, k = 1 - Math.exp(-10 * dt);
+    v.x += (way.x - v.x) * k;
+    v.z += (way.z - v.z) * k;
+    if (v.y > 3 || !this.world.sphereCast(this.lastHead, 0, DOWN, tall + 0.35, hit)) return;
+    v.y = jump ? JUMP : Math.max(-4, Math.min(5, (tall - hit.distance) * 10));
+  }
+
   /** One fixed step from the tracked world head position. Returns how far the rig must move (reused vector). */
   step(dt, head, headYaw) {
     const v = this.velocity;
     if (this.fly) v.copy(this.fly);
     else v.y = Math.max(-MAX_FALL, v.y - GRAVITY * dt);
+    if (this.walk && !this.fly) this.#stride(dt);
 
     // Sweep from where the body last was, so hand-driven and real-world head movement is covered too.
     delta.copy(head).addScaledVector(v, dt).sub(this.lastHead);

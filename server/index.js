@@ -108,10 +108,9 @@ export function attachGameServer(http, { allowedOrigins = [], adminCode = proces
       else if (msg?.t === 'act') admin.act(who, msg.id, now);
       else if (msg?.t === 'panel') admin.call(who);
       else if (msg?.t === 'profile' && seat) {
-        const { acid } = seat.player;
         seat.player.setProfile(msg.name, msg.color, msg.wear);
         seat.room.broadcast({ t: 'profile', player: seat.player.info }, seat.player);
-        if (seat.player.acid !== acid) seat.room.round.outfit(seat.player);
+
       } else if (seat && msg) {
         seat.room.combat.handle(seat.player, msg, now);
         seat.room.round.handle(seat.player, msg, now);

@@ -1,8 +1,9 @@
 import { Quaternion, Vector3 } from 'three';
+import { FIST, FLAT } from './hands.js';
 
 export const newTracked = () => ({
   head: { p: new Vector3(0, 1.6, 0), q: new Quaternion() },
-  hands: [-0.3, 0.3].map((x) => ({ p: new Vector3(x, 1.2, -0.2), q: new Quaternion(), active: false, trigger: false, grab: false, menu: false, stick: 0, push: 0, press: false, ray: null })),
+  hands: [-0.3, 0.3].map((x) => ({ p: new Vector3(x, 1.2, -0.2), q: new Quaternion(), grip: new Quaternion(), fist: new Quaternion(), full: false, active: false, trigger: false, grab: false, menu: false, stick: 0, push: 0, press: false, ray: null })),
 });
 
 const SIDES = { left: 0, right: 1 };
@@ -30,9 +31,19 @@ export class VRInput {
       const pose = source && frame.getPose(source.gripSpace, space);
       hand.reach = undefined; // only desktop hands reach further than they are
       hand.active = Boolean(source && (pose || hand.active)); // hold the last pose through brief tracking loss
-      if (pose) copyPose(pose.transform, hand);
       const ray = source && frame.getPose(source.targetRaySpace, space);
       hand.ray = ray ? copyPose(ray.transform, this.#rays[side]) : null;
+      if (pose) {
+        // Hands point exactly where the controller points; its grip is tilted, by a different angle on every headset.
+        // Bare hands really are where they are. `full` hands (the game says which) are fists around a weapon.
+        copyPose(pose.transform, hand);
+        hand.grip.copy(hand.q);
+        const straight = hand.ray && !source.hand;
+        if (straight) hand.fist.multiplyQuaternions(hand.ray.q, FIST);
+        else hand.fist.copy(hand.grip);
+        if (straight && !hand.full) hand.q.multiplyQuaternions(hand.ray.q, FLAT[side]);
+        else hand.q.copy(hand.fist);
+      }
 
       // xr-standard mapping: 0 trigger, 1 grip, 4 A/X, 5 B/Y, axes 2-3 thumbstick, 3 pressing it. Any of it may be missing.
       const pad = source?.gamepad;

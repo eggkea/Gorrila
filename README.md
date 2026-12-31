@@ -38,12 +38,13 @@ Then open `http://localhost:5173` in the Quest Browser.
 | Climb, push off | Press a hand on a surface and pull or push | Hold left/right mouse, then look around |
 | Pick up, drop, throw a weapon | Hold the grip button near it, let go | `E` |
 | Use a weapon | Trigger; swing blades and the boxing glove by hand | Left mouse |
+| Punch | Hit somebody with an empty hand, grip open | Left mouse with an empty hand, right mouse with the left hand |
+| Grenade | Pull the trigger and throw it, or just throw it hard | Left mouse throws it, `E` puts it down safely |
 | Look through a scope | Bring the gun's eyepiece to your eye | Hold right mouse |
 | Band-aid | Hold it to a wound, yours or someone else's | Left mouse: whoever is in front of you, or else yourself |
 | Put on an accessory, take it off | Touch it on its stand in the wardrobe | Click it |
 | Change the game mode | Poke a blue key on the computer in the stump | Click it |
-| Become the acid capuchin, change back | Touch the figure in the corner of the wardrobe; again on its empty block | Click it |
-| Draw the acid blaster again | Grip with an empty hand | `E` |
+| As the boss: walk, jump | Left thumbstick, right thumbstick up | `WASD`, `Space` |
 | As the monster: catch, throw | Grip near a gorilla, swing and let go | `E`, `E` again |
 | As the monster: tear apart | Grip with both hands and pull | Hold left mouse while holding someone |
 | As the monster: ability | Trigger | `Q` |
@@ -52,7 +53,8 @@ Then open `http://localhost:5173` in the Quest Browser.
 | Menu | A, B, X or Y | `Esc` |
 | Respawn | In the menu | `R` |
 
-The wardrobe is under the meadow: follow the sign down the ramp in front of the stump. It has sunglasses, a top hat and a mirror. Everyone sees what you wear, and your browser remembers it. In the corner stands the acid capuchin: whoever becomes it owns an acid blaster, which burns for a few seconds after each hit and melts whoever dies of it. Acid capuchins are ordinary gorillas in prison and as the monster.
+The wardrobe is under the meadow: follow the sign down the ramp in front of the stump. It has sunglasses, a top hat and a mirror. Everyone sees what you wear, and your browser remembers it.
+A capuchin's punch only knocks others back; a monster's punch tears them to pieces, and so do grenades and the grenade launcher within 4.5 meters. Explosions hurt and throw players up to 8 meters away, including whoever caused them. More grenades lie on the tables of the army posts.
 
 Golden and crystal, the last two colors in the menu, are bodies of their own.
 
@@ -63,7 +65,7 @@ Type a code at the computer, or add `?room=NAME` to the address, to share a priv
 Anyone can change the mode at the computer between rounds; everybody in the room plays it.
 
 - **Free play**: no rules.
-- **Monster** (2 or more players): after 15 seconds in the lobby one random player picks a monster and hunts for 2 minutes. It is twice as big, faster than the gorillas, and has 1500 health plus 1500 per gorilla. *Crystal* makes spikes burst out of the ground; *Grinner* shrieks, so gorillas nearby drop their weapons and can hardly see; the *Boss* drags everyone nearby to itself with its tentacles.
+- **Monster** (2 or more players): after 15 seconds in the lobby one random player picks a monster and hunts for 2 minutes. It is twice as big, faster than the gorillas, and has 1500 health plus 1500 per gorilla. *Crystal* makes spikes burst out of the ground; *Grinner* shrieks, so gorillas nearby drop their weapons and can hardly see; the *Boss* walks on its tentacles instead of its hands and drags everyone nearby to itself with them.
 - **Prison AI** (1 or more): everyone is an orange prisoner, three computer-controlled cops patrol with guns.
 - **Prison VS** (2 or more): two random players (one if there are fewer than four) are blue cops with guns, the rest are prisoners.
 
@@ -89,6 +91,7 @@ client/src/game/Physics.js      gravity, momentum, friction, head and body colli
 client/src/game/Collision.js    continuous sphere casts against the map's triangles
 client/src/game/World.js        the generated map and its baked lighting
 client/src/game/Weapons.js      holding, throwing, shooting and swinging
+client/src/game/Blast.js        explosions and launched rounds; flight.js is how things fly, here and on the server
 client/src/game/Gore.js         blood, wounds, severed parts; Ragdoll.js moves the bodies
 client/src/game/Round.js        the mode on screen: timer, monster choice, night
 client/src/game/Claws.js        what monsters do

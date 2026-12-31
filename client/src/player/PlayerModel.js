@@ -1,4 +1,4 @@
-import { Bone, Box3, BufferGeometry, CanvasTexture, DoubleSide, EquirectangularReflectionMapping, Matrix4, Mesh, MeshPhongMaterial, MixOperation, Quaternion, Skeleton, SkinnedMesh, Sprite, SpriteMaterial, SRGBColorSpace, Vector3, Vector4 } from 'three';
+import { Bone, Box3, BufferGeometry, CanvasTexture, DoubleSide, EquirectangularReflectionMapping, Group, Matrix4, Mesh, MeshPhongMaterial, MixOperation, Quaternion, Skeleton, SkinnedMesh, Sprite, SpriteMaterial, SRGBColorSpace, Vector3, Vector4 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import accessoriesUrl from '../assets/accessories.glb?url';
 import playerUrl from '../assets/player.glb?url';
@@ -6,7 +6,7 @@ import crystalUrl from '../assets/crystal.glb?url';
 import grinnerUrl from '../assets/grinner.glb?url';
 import bossUrl from '../assets/boss.glb?url';
 import capuchinUrl from '../assets/capuchin.glb?url';
-import acidUrl from '../assets/acid.glb?url';
+
 import { comesOff, partAt, takes } from '../../../shared/cuts.js';
 import { ACCESSORIES, CRYSTAL, GOLDEN, plainColor } from '../../../shared/protocol.js';
 import { MAX_WOUNDS, PART } from '../../../shared/weapons.js';
@@ -28,7 +28,7 @@ const KINDS = {
   gorilla: { url: playerUrl, palm: 0.05, back: 0.04, hands: THUMBS_UP },
   golden: { url: capuchinUrl, palm: 0.05, back: 0.04, hands: THUMBS_AHEAD, tint: plainColor(GOLDEN) },
   glass: { url: capuchinUrl, palm: 0.05, back: 0.04, hands: THUMBS_AHEAD, tint: plainColor(CRYSTAL) },
-  acid: { url: acidUrl, palm: 0.05, back: 0.04, hands: THUMBS_UP, tint: 0x5fe01c },
+
   boss: { monster: true, url: bossUrl, palm: 0.13, back: 0.06, hands: THUMBS_UP },
   crystal: { monster: true, url: crystalUrl, palm: 0.13, back: 0.06, hands: [[v(-0.385, -0.92, -0.077), v(-0.122, -0.653, -0.747)], [v(0.385, -0.92, -0.077), v(0.122, -0.653, -0.747)]] },
   grinner: { monster: true, url: grinnerUrl, palm: 0.13, back: 0.1, hands: [[v(0.253, -0.029, -0.967), v(0.779, -0.293, -0.555)], [v(-0.067, -0.029, -0.997), v(-0.661, -0.293, -0.691)]] },
@@ -50,7 +50,7 @@ function surroundings(sky, horizon, ground) {
 const FINISHES = {
   golden: () => ({ shine: 1, look: { specular: 0xffdf8a, shininess: 130, envMap: surroundings('#b9790c', '#fff3c4', '#4a2800'), combine: MixOperation, reflectivity: 0.5 } }),
   glass: () => ({ shine: 1, clear: { transparent: true, opacity: 0.82 }, look: { specular: 0xffffff, shininess: 160, emissive: 0x0b2c44, flatShading: true, envMap: surroundings('#4fb4f0', '#ffffff', '#3b2f8f'), combine: MixOperation, reflectivity: 0.55 } }),
-  acid: () => ({ shine: 0.5, look: { emissive: 0x0a2a00 } }),
+
 };
 
 const handBasis = (fingers, thumb) => {
@@ -205,9 +205,11 @@ export class PlayerModel {
   #bones = {};
   wounds = []; // { id, at, patched }, one per slot in use
   cuts = []; // { part, plane, rough, far, patched }; far: this model is the piece that came off
-  acid = 0; // how much of the skin acid has eaten
+
   jaw = 0; // how far a monster's mouth is open
+  #walk = { at: new Vector3(), time: 0, pace: 0, stride: 0 }; // for its tentacles
   wear = 0; // accessories, one bit each
+  fillings = []; // what closes a piece that is open at both ends
   #on = false;
 
   /** @param local the player's own body: head and torso stay hidden, because the camera is inside them */
@@ -220,7 +222,7 @@ export class PlayerModel {
       uWound: { value: many(MAX_WOUNDS, Vector4) }, uAxis: { value: many(MAX_WOUNDS, Vector4) }, uWounds: { value: 0 }, uPatched: { value: 0 },
       uCut: { value: many(MAX_CUTS, Vector4) }, uCutInfo: { value: many(MAX_CUTS, Vector4) }, uTakes: { value: many(MAX_CUTS, Vector3) }, uCuts: { value: 0 },
       uSolid: { value: asset.solid.texture }, uSolidMin: { value: asset.solid.min }, uSolidSize: { value: asset.solid.size },
-      uHide: { value: local && !asset.monster ? 1 : 0 }, uAcid: { value: 0 }, uMelt: { value: 0 }, uPuddle: { value: new Vector3() },
+      uHide: { value: local && !asset.monster ? 1 : 0 },
     };
     const bones = asset.names.map((name) => {
       const bone = new Bone();
@@ -270,7 +272,7 @@ export class PlayerModel {
   }
 
   get everything() {
-    return [...this.meshes, ...this.worn];
+    return [...this.meshes, ...this.worn, ...this.fillings];
   }
 
   setWear(wear) {
@@ -310,13 +312,6 @@ export class PlayerModel {
     this.#flags();
   }
 
-  /** Acid on the skin. melt: 0 to 1, how far the body has run down toward `puddle` on the floor. */
-  dissolve(acid, melt = 0, puddle = null) {
-    this.damage.uAcid.value = this.acid = acid;
-    this.damage.uMelt.value = melt;
-    if (puddle) this.damage.uPuddle.value.copy(puddle);
-    this.show(this.wounds.length + this.cuts.length + acid > 0);
-  }
 
   /** Flesh is only drawn on bodies that are damaged. */
   show(damaged) {
@@ -328,7 +323,7 @@ export class PlayerModel {
     uWounds.value = this.wounds.length;
     uPatched.value = this.wounds.reduce((bits, w, i) => bits | (w.patched ? 1 << i : 0), 0);
     uCuts.value = this.cuts.length;
-    this.show(this.wounds.length + this.cuts.length + this.acid > 0);
+    this.show(this.wounds.length + this.cuts.length > 0);
     this.setWear(this.wear); // it goes where the head goes
     this.cuts.forEach((cut, i) => {
       uCut.value[i].fromArray(cut.plane);
@@ -340,7 +335,7 @@ export class PlayerModel {
   /** Whole again. */
   heal() {
     this.wounds.length = this.cuts.length = 0;
-    this.dissolve(0);
+
     this.#flags();
   }
 
@@ -350,7 +345,7 @@ export class PlayerModel {
     this.wounds = from.wounds.map((w) => ({ ...w }));
     this.cuts = from.cuts.map((c) => ({ ...c }));
     if (piece) this.cuts.push({ ...piece, far: true });
-    this.dissolve(from.acid);
+
     this.#flags();
   }
 
@@ -372,6 +367,18 @@ export class PlayerModel {
       mesh.userData.whole.dispose();
       mesh.userData.damaged.dispose();
     }
+  }
+
+  /** Put something inside, around a resting point. */
+  fill(part, at, size, geometry, material) {
+    const bone = this.boneAt(part, at), mesh = new Mesh(geometry, material), holder = new Group();
+    mesh.position.subVectors(at, this.asset.pivots[bone]);
+    mesh.scale.copy(size);
+    holder.matrixAutoUpdate = holder.matrixWorldAutoUpdate = false;
+    holder.matrixWorld = this.#bones[bone].matrixWorld;
+    holder.add(mesh);
+    this.scene.add(holder);
+    this.fillings.push(holder);
   }
 
   /** The bone a resting point moves with. */
@@ -404,6 +411,16 @@ export class PlayerModel {
     return direction.transformDirection(inverse.copy(this.#bones[this.boneAt(part, at)].matrixWorld).invert());
   }
 
+  #step(at) {
+    const walk = this.#walk, now = performance.now(), dt = Math.min(0.1, (now - walk.time) / 1000), far = Math.hypot(at.x - walk.at.x, at.z - walk.at.z);
+    if (dt > 0 && far < 2) {
+      walk.stride += far * 2.6;
+      walk.pace += (Math.min(1, far / dt / 4) - walk.pace) * Math.min(1, dt * 6);
+    }
+    walk.at.copy(at);
+    walk.time = now;
+  }
+
   setPose({ parts: [head, ...hands] }) {
     const bones = this.#bones, { pivots, arms, back, legs } = this.asset;
     this.visible = true;
@@ -417,11 +434,12 @@ export class PlayerModel {
       bones.jaw.matrixWorld.compose(along, q.setFromAxisAngle(side3.set(1, 0, 0), -this.jaw * 0.7).premultiply(head.q), ONE);
     }
 
-    // Tentacles sway from the hips, and lash about during a roar.
+    // Tentacles sway from the hips, step out while walking, and lash about during a roar.
+    if (legs.length) this.#step(head.p);
     legs.forEach((name, i) => {
       along.subVectors(pivots[name], pivots.torso);
       side3.set(along.z, 0, -along.x).normalize();
-      const wave = Math.sin(performance.now() * (this.roaring > 0 ? 0.013 : 0.002) + i * 1.7) * (this.roaring > 0 ? 0.55 : 0.13);
+      const wave = Math.sin(performance.now() * (this.roaring > 0 ? 0.013 : 0.002) + i * 1.7) * (this.roaring > 0 ? 0.55 : 0.13) + Math.sin(this.#walk.stride + i * 2.4) * 0.45 * this.#walk.pace;
       bones[name].matrixWorld.compose(along.applyMatrix4(torso), q.setFromAxisAngle(side3, wave).premultiply(turn.setFromAxisAngle(UP, heading)), ONE);
     });
 

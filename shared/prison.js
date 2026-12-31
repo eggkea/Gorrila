@@ -100,7 +100,7 @@ export const COP_SPAWNS = [at(8, 15.5), at(10, 14.4), at(7, 14)];
 /** Where weapons and band-aids wait in the prison, by mesh name. Anything else stays hidden. */
 export const PRISON_HOMES = {
   Knife_02: at(-12, 8.1, 0.86), Pan: at(-14, 8.1, 0.86), Shovel: at(-5.2, 14.9, 0.1), PoliceBaton_02: at(11.2, 17.3, 0.82), BaseballBat: at(-3, 9, 0.52),
-  Hammer_01: at(4, -1.5, 1.68), PickAxe: at(-17, -4, 1.68), M9: at(17.6, 17.6, 4.48), M1873: at(-17.6, -17.6, 4.48), FireAxe: at(12, -13.2, 3.98), Bandage: [at(-13, 4.5, 0.68), at(-12.2, 4.5, 0.68), at(10.8, 17.2, 0.82), at(0, -3.5, 0.5), at(8, 5, 0.5), at(-15.8, 8.1, 0.86)],
+  Grenade: [at(17.2, 17.6, 4.48), at(-17.2, -17.6, 4.48)], Hammer_01: at(4, -1.5, 1.68), PickAxe: at(-17, -4, 1.68), M9: at(17.6, 17.6, 4.48), M1873: at(-17.6, -17.6, 4.48), FireAxe: at(12, -13.2, 3.98), Bandage: [at(-13, 4.5, 0.68), at(-12.2, 4.5, 0.68), at(10.8, 17.2, 0.82), at(0, -3.5, 0.5), at(8, 5, 0.5), at(-15.8, 8.1, 0.86)],
 };
 
 /** Does the segment pass every box? `grow` widens them for bodies; bars only count for bodies. */

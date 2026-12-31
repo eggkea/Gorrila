@@ -54,10 +54,9 @@ export const cleanName = (s) =>
 export const cleanRoom = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || 'PUBLIC';
 
 export const ACCESSORIES = ['glasses', 'tophat']; // names in accessories.glb; a player wears a set of them, one bit each
-export const ACID = 1 << ACCESSORIES.length; // and one more for being an acid capuchin
-export const cleanWear = (n) => (Number.isInteger(n) ? n & (2 * ACID - 1) : 0);
+export const cleanWear = (n) => (Number.isInteger(n) ? n & (2 ** ACCESSORIES.length - 1) : 0);
 
 export const cleanColor = (c) => (SKINS.includes(c) || (Number.isInteger(c) && c >= 0 && c <= 0xffffff) ? c : COLORS[0]);
 
-/** Which body a player has. Roles come with their own colors, and nobody brings an acid blaster to prison. */
-export const bodyOf = ({ role, kind, color, wear }) => kind ?? (role === null && wear & ACID ? 'acid' : { [GOLDEN]: 'golden', [CRYSTAL]: 'glass' }[color]) ?? 'gorilla';
+/** Which body a player has. */
+export const bodyOf = ({ kind, color }) => kind ?? { [GOLDEN]: 'golden', [CRYSTAL]: 'glass' }[color] ?? 'gorilla';

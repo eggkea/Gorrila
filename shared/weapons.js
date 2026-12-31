@@ -1,5 +1,5 @@
 import { PRISON_HOMES } from './prison.js';
-import { MAX_PLAYERS } from './protocol.js';
+
 
 // Weapon stats and combat rules shared by the client (feel) and the server (truth).
 // `mesh` is the object name in client/src/assets/weapons.glb. Damage is per bullet, pellet or swing.
@@ -9,6 +9,7 @@ const scoped = (weapon, zoom, y, z) => ({ ...weapon, scope: { zoom, y, z } });
 const melee = (mesh, name, damage, interval, blunt = false) => ({ mesh, name, kind: 'melee', damage, interval, blunt, pellets: 1, range: 2.6 });
 const heavy = (weapon) => ({ ...weapon, severs: true }); // takes off whatever it passes through
 const bandage = { mesh: 'Bandage', name: 'Band-aid', kind: 'aid', damage: 0, interval: 0, pellets: 1, range: 2.6 };
+const grenade = { mesh: 'Grenade', name: 'Grenade', kind: 'bomb', damage: 0, interval: 0, pellets: 1, range: 2.6 };
 
 export const WEAPONS = [
   gun('AK47', 'AK-47', 'auto', 27, 105, 0.018),
@@ -42,10 +43,17 @@ export const WEAPONS = [
   melee('PoliceBaton_02', 'Police Baton', 34, 350, true),
   melee('Shovel', 'Shovel', 45, 500, true),
   { ...melee('BoxingGlove', 'Boxing Glove', 38, 260, true), fist: true },
+  { ...gun('GrenadeLauncher', 'Grenade Launcher', 'launch', 0, 1100, 0), speed: 27 }, // meters per second
+  grenade,
+  // The ones above wait around the stump, the ones below lie on tables.
   ...Array(8).fill(bandage),
-  // One for every acid capuchin. They wait nowhere: whoever is one can draw it.
-  ...Array(MAX_PLAYERS).fill({ ...gun('AcidBlaster', 'Acid Blaster', 'auto', 9, 90, 0.03), range: 24, acid: true }),
+  ...Array(6).fill(grenade),
 ];
+
+/** Capuchins within `radius` of an explosion are torn apart; further out, up to `reach`, it hurts and throws them. */
+export const BLAST = { radius: 4.5, reach: 8, damage: 60, monster: 500 };
+export const FUSE_MS = 2200; // from letting go of a grenade
+export const PUNCH_MS = 350; // between two punches of one hand
 
 export const PART = { head: 0, torso: 1, armL: 2, armR: 3 };
 export const PART_DAMAGE = [2.4, 1, 0.7, 0.7];
@@ -57,8 +65,7 @@ export const HEAD_SEVER_DAMAGE = 45; // a killing head hit at least this strong 
 export const STUMP_BLEED = 4; // health per second from a lost arm until it is bandaged
 export const WOUND_BLEED = 1.2; // and from every open wound, until it is bandaged or clots
 export const CLOT_MS = 20000;
-export const BURN = 10; // health per second while acid is on the skin
-export const BURN_MS = 3000; // how long a splash stays there; dying meanwhile is melting
+
 export const MAX_WOUNDS = 8;
 export const AID_REACH = 0.24; // band-aid to wound
 export const GRAB_REACH = 0.5;
@@ -76,7 +83,7 @@ const HOMES = (() => {
   for (let a = -Math.PI; a < Math.PI; a += 0.005) {
     if (gaps.every(([g, w]) => Math.abs(Math.atan2(Math.sin(a - g), Math.cos(a - g))) > w)) free.push(a);
   }
-  const ring = WEAPONS.filter((w) => w.kind !== 'aid' && !w.acid);
+  const ring = WEAPONS.slice(0, WEAPONS.indexOf(bandage));
   const homes = ring.map((_, i) => {
     // Step through the ring so guns and melee weapons end up mixed.
     const a = free[Math.floor((((i * 7) % ring.length) + 0.5) * (free.length / ring.length))];
@@ -84,7 +91,8 @@ const HOMES = (() => {
   });
   // Band-aids lie on the computer desk and in the military bases.
   const aids = [[-0.56, 0.43, -2.2], [0.56, 0.43, -2.2], ...BASES.flatMap(({ x, y, z }) => [[x - 0.35, y + 0.85, z + 0.4], [x + 0.35, y + 0.85, z + 0.4]])];
-  return [...homes, ...aids.map(([x, y, z]) => ({ x, y, z, flat: true, angle: 0 }))];
+  const grenades = BASES.flatMap(({ x, y, z }) => [[x - 0.1, y + 0.86, z + 0.24], [x + 0.12, y + 0.86, z + 0.27]]);
+  return [...homes, ...[...aids, ...grenades].map(([x, y, z]) => ({ x, y, z, flat: true, angle: 0 }))];
 })();
 const issued = {};
 for (const [mesh, at] of Object.entries(PRISON_HOMES)) issued[mesh] = Array.isArray(at[0]) ? [...at] : [at];

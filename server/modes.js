@@ -1,13 +1,13 @@
 import { BURST_DAMAGE, CHOOSE_MS, DAY_MS, HOLD_MS, HUNT_MS, LOBBY_MS, MODES, MONSTERS, NIGHT_MS, PRISON_MS, monsterHealth } from '../shared/modes.js';
 import { COP_SPAWNS, ESCAPED, PRISONER_SPAWNS } from '../shared/prison.js';
 import { SPAWN } from '../shared/protocol.js';
-import { PART, WEAPONS, weaponIndex } from '../shared/weapons.js';
+import { PART, weaponIndex } from '../shared/weapons.js';
 import { Cops } from './cops.js';
 import { distance, freshBody, vector } from './combat.js';
 import { send } from './rooms.js';
 
 const MONSTER_SPAWN = { x: 1, z: 16.5, radius: 1 };
-const COP_GUNS = ['M4A1', 'SCARL'].map(weaponIndex), BLASTERS = WEAPONS.flatMap((w, i) => (w.acid ? [i] : []));
+const COP_GUNS = ['M4A1', 'SCARL'].map(weaponIndex);
 const SEIZE_SLACK = 2.8; // meters from a monster's hand to its victim's head, poses being a little old
 const MAX_THROW = 22;
 const NPC_RESPAWN_MS = 25_000;
@@ -148,14 +148,7 @@ export class Round {
     player.moveTo({ zone: this.zone, spawn, scale: MONSTERS[kind]?.scale ?? 1 }, now);
     this.room.broadcast({ t: 'spawn', id: player.id, role, kind, color: player.color, hp: player.body.hp, zone: this.zone, spawn });
     if (player.npc) this.cops.spawn(player);
-    else if (role === 'cop') this.#issue(player, COP_GUNS);
-    else if (player.acid) this.#issue(player, BLASTERS);
-  }
-
-  /** Somebody turned into an acid capuchin, or back. */
-  outfit(player) {
-    this.room.combat.release(player);
-    if (player.acid) this.#issue(player, BLASTERS);
+    else if (role === 'cop') this.#issue(player);
   }
 
   /** Cut a round short. */
@@ -164,8 +157,8 @@ export class Round {
   }
 
   /** The gun waits for its cop, whose controllers decide how it sits in the hand. */
-  #issue(player, guns) {
-    const w = guns.find((i) => this.room.combat.weapons[i].holder < 0 && this.room.combat.weapons[i].issued < 0) ?? guns[0];
+  #issue(player) {
+    const w = COP_GUNS.find((i) => this.room.combat.weapons[i].holder < 0 && this.room.combat.weapons[i].issued < 0) ?? COP_GUNS[0];
     this.room.combat.weapons[w].issued = player.id;
     send(player.socket, { t: 'issue', w });
   }
@@ -173,7 +166,6 @@ export class Round {
   /** Somebody new: they join as a gorilla, or in prison as one more prisoner. */
   onJoin(player, now) {
     if (this.zone === 'prison') this.#become(player, 'prisoner', now);
-    else if (player.acid) this.#issue(player, BLASTERS);
   }
 
   onLeave(player, now) {

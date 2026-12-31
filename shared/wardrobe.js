@@ -10,7 +10,4 @@ export const MIRROR = { z: WARDROBE.back - 0.06, y: WARDROBE.floor + 1.2, w: 2.6
 /** Stands beside the mirror, in the order of ACCESSORIES. */
 export const STANDS = [-2.5, 2.5].map((x) => ({ x, z: 25.2, top: WARDROBE.floor + 0.5 }));
 
-/** The block in the corner with the acid capuchin on it. */
-export const FIGURE = { x: 4.15, z: 25.75, r: 0.42, top: WARDROBE.floor + 0.3 };
-
 export const overHole = (x, z, slack = 0) => Math.abs(x) < WARDROBE.hole.x + slack && z > WARDROBE.hole.from - slack && z < WARDROBE.hole.to + slack;
