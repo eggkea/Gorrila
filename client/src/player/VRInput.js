@@ -1,0 +1,52 @@
+import { Quaternion, Vector3 } from 'three';
+
+export const newTracked = () => ({
+  head: { p: new Vector3(0, 1.6, 0), q: new Quaternion() },
+  hands: [-0.3, 0.3].map((x) => ({ p: new Vector3(x, 1.2, -0.2), q: new Quaternion(), active: false, trigger: false, menu: false, stick: 0, ray: null })),
+});
+
+const SIDES = { left: 0, right: 1 };
+
+/** Reads the headset and controllers in rig space (the XR floor space). */
+export class VRInput {
+  #sources = [null, null];
+  #rays = [0, 1].map(() => ({ p: new Vector3(), q: new Quaternion() }));
+
+  read(frame, space, tracked) {
+    const viewer = frame.getViewerPose(space);
+    if (viewer) copyPose(viewer.transform, tracked.head);
+
+    const seen = [null, null];
+    for (const source of frame.session.inputSources) {
+      const side = SIDES[source.handedness];
+      // Quest reports controllers and bare hands alike with a grip space; anything without one cannot be a hand here.
+      if (side !== undefined && source.gripSpace && !seen[side]) seen[side] = source;
+    }
+    this.#sources = seen;
+
+    tracked.hands.forEach((hand, side) => {
+      const source = seen[side];
+      const pose = source && frame.getPose(source.gripSpace, space);
+      hand.active = Boolean(source && (pose || hand.active)); // hold the last pose through brief tracking loss
+      if (pose) copyPose(pose.transform, hand);
+      const ray = source && frame.getPose(source.targetRaySpace, space);
+      hand.ray = ray ? copyPose(ray.transform, this.#rays[side]) : null;
+
+      // xr-standard mapping: 0 trigger, 4 A/X, 5 B/Y, axes 2-3 thumbstick. Any of it may be missing.
+      const pad = source?.gamepad;
+      hand.trigger = Boolean(pad?.buttons[0]?.pressed);
+      hand.menu = Boolean(pad?.buttons[4]?.pressed || pad?.buttons[5]?.pressed);
+      hand.stick = pad?.axes[2] ?? pad?.axes[0] ?? 0;
+    });
+  }
+
+  pulse(side, strength, ms) {
+    this.#sources[side]?.gamepad?.hapticActuators?.[0]?.pulse?.(Math.min(1, strength), ms);
+  }
+}
+
+function copyPose({ position, orientation }, out) {
+  out.p.set(position.x, position.y, position.z);
+  out.q.set(orientation.x, orientation.y, orientation.z, orientation.w);
+  return out;
+}

@@ -1,0 +1,12 @@
+# Render blueprint: one free web service with the game and its WebSocket server on the same HTTPS address.
+services:
+  - type: web
+    name: gorilla-vr
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"

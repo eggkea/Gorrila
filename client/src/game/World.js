@@ -1,0 +1,519 @@
+import {
+  BackSide, BoxGeometry, BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DataTexture, DoubleSide, Euler, FrontSide, Group,
+  IcosahedronGeometry, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Ray, RepeatWrapping,
+  SphereGeometry, SRGBColorSpace, Vector3,
+} from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { CollisionWorld } from './Collision.js';
+
+// The map is generated from a fixed seed so every client builds the same one. What you see is exactly what you
+// collide with, except leaves, grass and the backdrop beyond the rim. Lighting is baked into vertex colors at load.
+
+export const SUN = new Vector3(0.45, 0.8, 0.35).normalize();
+export const SKY = new Color(0xa9dcf5);
+const v3 = (x, y, z) => new Vector3(x, y, z);
+
+let seed = 1;
+const rnd = (a = 0, b = 1) => {
+  seed = (seed * 16807) % 2147483647;
+  return a + ((b - a) * seed) / 2147483647;
+};
+const smooth = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+const wave = (x, z) => Math.sin(x * 0.17 + 1.3) * Math.cos(z * 0.21) + 0.5 * Math.sin(x * 0.41 + z * 0.33) + 0.25 * Math.sin(z * 0.83 - x * 0.57);
+
+const MESA = { x: 24, z: -12, r: 7.5, h: 4.4 };
+
+export function groundHeight(x, z) {
+  const r = Math.hypot(x, z);
+  let y = wave(x, z) * 0.45 * smooth(4, 16, r);
+  y += 1.6 * smooth(14, 32, r) * (0.5 + 0.5 * Math.sin(Math.atan2(z, x) * 3 + 1));
+  const m = Math.hypot(x - MESA.x, z - MESA.z) + 0.6 * Math.sin(Math.atan2(z - MESA.z, x - MESA.x) * 5);
+  const top = smooth(MESA.r + 1.6, MESA.r - 0.4, m);
+  y = y * (1 - top) + MESA.h * top;
+  return y + 15 * smooth(35, 43, r + wave(x * 2, z * 2));
+}
+
+class Builder {
+  positions = [];
+  colors = [];
+  ids = [];
+  objects = [];
+  leaves = []; // { at, size, color }
+
+  /** Add a geometry as one collision object. */
+  add(geometry, color, { material = 'stone', slip, jitter = 0.08, object = null } = {}) {
+    const g = geometry.index ? geometry.toNonIndexed() : geometry;
+    const p = g.getAttribute('position').array;
+    let id = object;
+    if (id === null) id = this.objects.push({ material, slip }) - 1;
+    const c = new Color();
+    for (let i = 0; i < p.length; i += 9) {
+      const base = typeof color === 'function' ? color(p, i) : color;
+      c.set(base).multiplyScalar(1 + rnd(-jitter, jitter));
+      for (let k = 0; k < 3; k++) {
+        this.positions.push(p[i + k * 3], p[i + k * 3 + 1], p[i + k * 3 + 2]);
+        this.colors.push(c.r, c.g, c.b);
+        this.ids.push(id);
+      }
+    }
+    return id;
+  }
+
+  box(size, at, rot, color, options) {
+    const g = new BoxGeometry(...size);
+    g.applyMatrix4(new Matrix4().compose(at, new Quaternion().setFromEuler(new Euler(...rot)), v3(1, 1, 1)));
+    return this.add(g, color, options);
+  }
+}
+
+/** Rings of vertices along a path. radius(i, angle) may vary per vertex. inner > 0 makes it a hollow pipe. */
+function tube(path, radius, sides, inner = 0) {
+  const pos = [];
+  const rings = (rad) => path.map((c, i) => {
+    const t = path[Math.min(i + 1, path.length - 1)].clone().sub(path[Math.max(i - 1, 0)]).normalize();
+    const side = Math.abs(t.y) > 0.9 ? v3(1, 0, 0) : v3(0, 1, 0);
+    const u = side.cross(t).normalize(), w = t.clone().cross(u);
+    return Array.from({ length: sides }, (_, s) => {
+      const a = (s / sides) * Math.PI * 2, r = rad(i, a);
+      return c.clone().addScaledVector(u, Math.cos(a) * r).addScaledVector(w, Math.sin(a) * r);
+    });
+  });
+  const tri = (a, b, c) => pos.push(...a.toArray(), ...b.toArray(), ...c.toArray());
+  const quad = (a, b, c, d) => (tri(a, b, c), tri(a, c, d));
+  const skin = (r, flip) => {
+    for (let i = 0; i + 1 < r.length; i++) {
+      for (let s = 0; s < sides; s++) {
+        const n = (s + 1) % sides;
+        if (flip) quad(r[i][s], r[i + 1][s], r[i + 1][n], r[i][n]);
+        else quad(r[i][s], r[i][n], r[i + 1][n], r[i + 1][s]);
+      }
+    }
+  };
+  const outer = rings(radius), last = path.length - 1;
+  skin(outer, false);
+  if (inner > 0) {
+    const hole = rings(() => inner);
+    skin(hole, true);
+    for (let s = 0; s < sides; s++) {
+      const n = (s + 1) % sides;
+      quad(outer[0][n], outer[0][s], hole[0][s], hole[0][n]);
+      quad(outer[last][s], outer[last][n], hole[last][n], hole[last][s]);
+    }
+  } else {
+    for (let s = 0; s < sides; s++) {
+      const n = (s + 1) % sides;
+      tri(path[0], outer[0][n], outer[0][s]);
+      tri(path[last], outer[last][s], outer[last][n]);
+    }
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  return g;
+}
+
+const BARK = 0x8a5a38, PLANK = 0xc08a4e, STONE = 0x9a9a94, MOSS = 0x7f9a62;
+const LEAF = [0x4fae3f, 0x67c04a, 0x3d9444, 0x86cf52];
+
+function terrain(b) {
+  const size = 100, cells = 92, step = size / cells;
+  const pos = [];
+  const at = (i, j) => {
+    const x = -size / 2 + i * step, z = -size / 2 + j * step;
+    return [x, groundHeight(x, z), z];
+  };
+  for (let i = 0; i < cells; i++) {
+    for (let j = 0; j < cells; j++) {
+      const p00 = at(i, j), p10 = at(i + 1, j), p01 = at(i, j + 1), p11 = at(i + 1, j + 1);
+      if ((i + j) % 2) pos.push(...p00, ...p01, ...p11, ...p00, ...p11, ...p10);
+      else pos.push(...p00, ...p01, ...p10, ...p10, ...p01, ...p11);
+    }
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  const n = v3(), e = v3();
+  b.add(g, (p, i) => {
+    n.set(p[i + 3] - p[i], p[i + 4] - p[i + 1], p[i + 5] - p[i + 2]);
+    e.set(p[i + 6] - p[i], p[i + 7] - p[i + 1], p[i + 8] - p[i + 2]);
+    if (n.cross(e).normalize().y < 0.74) return 0xa08f78;
+    const x = p[i], z = p[i + 2];
+    if (Math.hypot(x - SPAWN_PATCH.x, z - SPAWN_PATCH.z) + wave(x * 3, z * 3) < 5) return 0xc9a56a;
+    return wave(x * 1.4 + 9, z * 1.4) > 0.5 ? 0x8fcf57 : 0x74bb4c;
+  }, { material: 'grass', jitter: 0.05 });
+}
+const SPAWN_PATCH = { x: 0, z: 9 };
+
+function tree(b, x, z, { height = 12, radius = 0.6, decks = [], shelves = true, branches = 7 }) {
+  const y0 = groundHeight(x, z);
+  const lean = rnd(-0.7, 0.7), lean2 = rnd(-0.7, 0.7);
+  const center = (y) => {
+    const t = y / height;
+    return v3(x + lean * t * t, y0 + y, z + lean2 * t * t);
+  };
+  const girth = (y) => radius * (1 - 0.55 * (y / height)) + radius * 0.7 * Math.exp(-Math.max(0, y) * 1.6);
+  const rings = 9;
+  const path = Array.from({ length: rings + 1 }, (_, i) => center(-1 + ((height + 1) * i) / rings));
+  const twist = rnd(0, 6);
+  b.add(tube(path, (i, a) => girth(-1 + ((height + 1) * i) / rings) * (1 + 0.1 * Math.sin(a * 4 + twist)), 10), BARK, { material: 'wood' });
+
+  // Shelf mushrooms wind up the trunk as handholds.
+  if (shelves) {
+    let a = rnd(0, 6);
+    for (let y = 0.7; y < height * 0.72; y += 0.5) {
+      a += 0.75;
+      if (decks.some((d) => Math.abs(d - y) < 0.3)) continue;
+      const c = center(y), r = girth(y);
+      const g = new CylinderGeometry(0.4, 0.26, 0.13, 9);
+      g.translate(c.x + Math.cos(a) * r, c.y, c.z + Math.sin(a) * r);
+      b.add(g, (p, i) => (Math.min(p[i + 1], p[i + 4], p[i + 7]) > c.y ? 0xe8743b : 0xf3dfb6), { material: 'wood' });
+    }
+  }
+
+  let a = rnd(0, 6);
+  for (let i = 0; i < branches; i++) {
+    a += 2.4;
+    const y = 2.4 + ((height - 3.4) * i) / branches;
+    const c = center(y), len = rnd(2.2, 3.6) * (1 - 0.35 * (i / branches));
+    const end = (t) => v3(c.x + Math.cos(a) * len * t, c.y + 0.7 * t * t + 0.12 * Math.sin(t * 7), c.z + Math.sin(a) * len * t);
+    b.add(tube([0, 0.33, 0.66, 1].map(end), (k) => 0.19 - 0.035 * k, 7), BARK, { material: 'wood' });
+    if (y > 3.5) b.leaves.push({ at: end(1.05), size: rnd(0.8, 1.25), color: LEAF[i % 4] });
+  }
+  const top = center(height);
+  for (let i = 0; i < 6; i++) {
+    b.leaves.push({ at: v3(top.x + Math.cos(i * 1.05) * 1.7, top.y + rnd(-0.6, 0.5), top.z + Math.sin(i * 1.05) * 1.7), size: rnd(1.4, 2), color: LEAF[i % 4] });
+  }
+  b.leaves.push({ at: top.clone().add(v3(0, 1.3, 0)), size: 2.1, color: LEAF[1] });
+
+  for (const d of decks) {
+    const c = center(d);
+    const r = girth(d) + 1.7;
+    const g = new CylinderGeometry(r, r - 0.12, 0.2, 12);
+    g.translate(c.x, c.y, c.z);
+    b.add(g, PLANK, { material: 'wood', jitter: 0.14 });
+    for (let k = 0; k < 5; k++) {
+      const q = k * 1.257, from = center(d - 1.3);
+      b.add(tube([v3(from.x + Math.cos(q) * girth(d) * 0.6, from.y, from.z + Math.sin(q) * girth(d) * 0.6), v3(c.x + Math.cos(q) * (r - 0.35), c.y - 0.09, c.z + Math.sin(q) * (r - 0.35))], () => 0.09, 6), BARK, { material: 'wood' });
+    }
+  }
+}
+
+function bridge(b, from, to, sag = 0.7) {
+  const length = from.distanceTo(to), count = Math.round(length / 0.62);
+  const yaw = Math.atan2(to.x - from.x, to.z - from.z);
+  for (let i = 0; i <= count; i++) {
+    const t = i / count;
+    const at = from.clone().lerp(to, t);
+    at.y -= sag * 4 * t * (1 - t);
+    b.box([1.25, 0.1, 0.46], at, [0, yaw + rnd(-0.05, 0.05), rnd(-0.04, 0.04)], PLANK, { material: 'wood', jitter: 0.12 });
+  }
+  const side = v3(Math.cos(yaw), 0, -Math.sin(yaw));
+  for (const s of [-0.68, 0.68]) {
+    const path = Array.from({ length: 9 }, (_, i) => {
+      const t = i / 8, p = from.clone().lerp(to, t).addScaledVector(side, s);
+      p.y += 0.05 - sag * 4 * t * (1 - t);
+      return p;
+    });
+    b.add(tube(path, () => 0.06, 5), 0xd9c08c, { material: 'wood' });
+  }
+}
+
+function rock(b, x, z, sx, sy, sz, sink = 0.35) {
+  const g = new IcosahedronGeometry(1, 2), p = g.getAttribute('position'), s = rnd(0, 50);
+  for (let i = 0; i < p.count; i++) {
+    const X = p.getX(i), Y = p.getY(i), Z = p.getZ(i);
+    const k = 1 + 0.13 * Math.sin(3.1 * X + s) * Math.cos(2.7 * Z - s) + 0.09 * Math.sin(5.3 * Y + s * 2);
+    p.setXYZ(i, X * k * sx, Y * k * sy, Z * k * sz);
+  }
+  g.rotateY(s);
+  const y = groundHeight(x, z) + sy * (1 - 2 * sink);
+  g.translate(x, y, z);
+  b.add(g, (q, i) => (q[i + 1] + q[i + 4] + q[i + 7] > 3 * (y + sy * 0.55) ? MOSS : STONE), { material: 'stone', jitter: 0.1 });
+}
+
+/** A block wall along +x (rotated by yaw). Some blocks stick out as handholds. */
+function wall(b, x, z, yaw, length, height, gap = () => false) {
+  const y0 = groundHeight(x, z) - 0.5, bw = 1.1, bh = 0.62;
+  const cols = Math.round(length / bw), rows = Math.round((height + 0.5) / bh);
+  const id = b.objects.push({ material: 'stone' }) - 1;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const u = (c + 0.5 + (r % 2 ? 0.25 : -0.25)) * bw - length / 2, h = (r + 0.5) * bh;
+      if (gap(u, h - 0.5)) continue;
+      if (r === rows - 1 && rnd() < 0.35) continue;
+      const out = rnd() < 0.24 ? rnd(-0.16, 0.16) : 0;
+      const at = v3(x + Math.cos(yaw) * u + Math.sin(yaw) * out, y0 + h, z - Math.sin(yaw) * u + Math.cos(yaw) * out);
+      b.box([bw - 0.02, bh - 0.02, 0.55], at, [0, yaw, 0], rnd() < 0.2 ? MOSS : STONE, { object: id, jitter: 0.12 });
+    }
+  }
+}
+
+function pillar(b, x, z, height, radius = 0.6) {
+  const y = groundHeight(x, z);
+  const shaft = new CylinderGeometry(radius * 0.88, radius, height + 1, 8);
+  shaft.translate(x, y + height / 2 - 0.5, z);
+  b.add(shaft, STONE);
+  b.box([radius * 2.5, 0.25, radius * 2.5], v3(x, y + height + 0.1, z), [0, rnd(0, 1), 0], 0xb7b2a2);
+}
+
+/** Pure geometry, so it can be tested without a browser. */
+export function buildWorld() {
+  seed = 20261;
+  const b = new Builder();
+  terrain(b);
+
+  // The great tree in the middle, joined to its neighbors by bridges.
+  tree(b, 0, -7, { height: 17, radius: 1.35, decks: [4.6, 10], branches: 9 });
+  tree(b, -15, -5, { height: 12, radius: 0.75, decks: [4.2] });
+  tree(b, 14, -4, { height: 12, radius: 0.75, decks: [5.2] });
+  tree(b, 7, -19, { height: 13, radius: 0.8, decks: [6.6] });
+  tree(b, -10, -18, { height: 11, radius: 0.6 });
+  tree(b, -21, 7, { height: 12, radius: 0.65 });
+  tree(b, -9, 19, { height: 10, radius: 0.55 });
+  tree(b, 8, 19, { height: 11, radius: 0.6, decks: [3.6] });
+  tree(b, 11.5, 21.5, { height: 10, radius: 0.5, shelves: false });
+  tree(b, 22, 14, { height: 12, radius: 0.7 });
+  tree(b, -26, -15, { height: 11, radius: 0.65 });
+  tree(b, 27, -15, { height: 9, radius: 0.55, branches: 6 });
+
+  const deck = (x, z, y, tx, tz, r) => {
+    const a = Math.atan2(tz - z, tx - x);
+    return v3(x + Math.cos(a) * r, groundHeight(x, z) + y + 0.02, z + Math.sin(a) * r);
+  };
+  bridge(b, deck(0, -7, 4.6, -15, -5, 2.8), deck(-15, -5, 4.2, 0, -7, 2.2));
+  bridge(b, deck(0, -7, 4.6, 14, -4, 2.8), deck(14, -4, 5.2, 0, -7, 2.2));
+  bridge(b, deck(0, -7, 10, 7, -19, 2.4), deck(7, -19, 6.6, 0, -7, 2.2), 0.9);
+  bridge(b, deck(14, -4, 5.2, 18, -8, 2.2), v3(18.4, MESA.h + 0.12, -8.6), 0.15);
+
+  // Slick chute off the mesa: hands barely grip it.
+  const chute = Array.from({ length: 8 }, (_, i) => {
+    const t = i / 7;
+    const x = 24 + 3 * Math.sin(t * 2.4), z = -5.6 + 12 * t;
+    return { x, z, y: MESA.h + 0.05 - (MESA.h - groundHeight(27, 6.4) - 0.15) * smooth(0, 1, t) };
+  });
+  const slab = [];
+  for (let i = 0; i + 1 < chute.length; i++) {
+    const section = (c) => [[-1.35, 0.5], [-0.8, 0.02], [0.8, 0.02], [1.35, 0.5], [1.35, -0.7], [-1.35, -0.7]].map(([dx, dy]) => [c.x + dx, c.y + dy, c.z]);
+    const p = section(chute[i]), q = section(chute[i + 1]);
+    for (let s = 0; s < 6; s++) {
+      const n = (s + 1) % 6;
+      slab.push(...p[s], ...q[s], ...q[n], ...p[s], ...q[n], ...p[n]);
+    }
+    const cap = (r, flip) => {
+      for (const [x, y, z] of [[0, 1, 5], [1, 4, 5], [1, 2, 4], [2, 3, 4]]) slab.push(...r[x], ...(flip ? r[z] : r[y]), ...(flip ? r[y] : r[z]));
+    };
+    if (i === 0) cap(p, false);
+    if (i + 2 === chute.length) cap(q, true);
+  }
+  const slide = new BufferGeometry();
+  slide.setAttribute('position', new BufferAttribute(new Float32Array(slab), 3));
+  b.add(slide, 0x6fc7dd, { material: 'slick', slip: 0.6 });
+
+  // Ruins: a narrow corridor for wall bouncing, a gate, and pillars of rising height.
+  wall(b, -21, 21.6, 0.25, 10, 5.5);
+  wall(b, -20.5, 23.5, 0.25, 10, 5.5);
+  wall(b, -14, 13.5, 1.15, 7.7, 4.4, (u, h) => Math.abs(u) < 1.2 && h < 2.4);
+  b.box([3.6, 0.45, 0.9], v3(-14, groundHeight(-14, 13.5) + 2.75, 13.5), [0, 1.15, 0], 0xb7b2a2);
+  [[-7, 11, 1], [-9.4, 9, 1.7], [-12, 7.2, 2.5], [-14.8, 5.2, 3.2], [-17.6, 3, 4]].forEach(([x, z, h]) => pillar(b, x, z, h));
+  // Beams to swing over between the corridor walls and the gate.
+  for (const t of [-3, 0, 3]) {
+    const x = -20.75 + Math.cos(0.25) * t, z = 22.55 - Math.sin(0.25) * t;
+    const y = groundHeight(x, z) + 3.6;
+    b.add(tube([v3(x - 0.35, y, z - 1.35), v3(x + 0.35, y, z + 1.35)], () => 0.13, 7), BARK, { material: 'wood' });
+  }
+
+  // A hollow log and a rock tunnel to crawl through.
+  const log = Array.from({ length: 6 }, (_, i) => {
+    const x = 7.5 + i * 1.7, z = 7 + i * 0.7;
+    return v3(x, groundHeight(x, z) + 0.95, z);
+  });
+  b.add(tube(log, (i, a) => 1.3 + 0.07 * Math.sin(a * 5 + i), 12, 1.05), BARK, { material: 'wood' });
+  const cave = Array.from({ length: 11 }, (_, i) => {
+    const t = i / 10, x = -7 + 19 * t, z = -28.5 + 3.2 * Math.sin(t * Math.PI);
+    return v3(x, groundHeight(x, z) + 0.7, z);
+  });
+  b.add(tube(cave, (i, a) => 2.9 + 0.5 * Math.sin(a * 3 + i * 1.7) + 0.3 * Math.sin(a * 5 - i), 12, 1.75), STONE, { jitter: 0.1 });
+
+  [
+    [5, 3.5, 1.2, 0.9, 1.1], [-5.5, 2, 1.5, 1.2, 1.3], [-4, 14, 1, 0.8, 1.2], [6, 13.5, 1.1, 0.7, 1.3], [17, 3, 1.9, 1.7, 1.6], [19.5, 5.5, 1.3, 1, 1.4],
+    [-8, -11, 1.4, 1.1, 1.7], [-6, -13.5, 1, 0.8, 1], [-19, -11, 2.2, 2, 1.9], [-21.5, -8.5, 1.4, 1.2, 1.3], [1, -15, 1.6, 1.4, 1.4], [13, -13, 2, 2.2, 1.8],
+    [-28, 2, 2.6, 2.8, 2.3], [-30, 12, 2, 2.2, 2.4], [2, 27, 2.8, 2.6, 2.4], [-2, 30, 2, 1.9, 2.2], [17, 25, 2.2, 2.4, 2], [30, 4, 2.6, 2.8, 2.6],
+    [-15, -27, 2.4, 2.6, 2.2], [18, -26, 2.4, 2.2, 2.6], [31, 12, 1.7, 1.5, 1.6], [-3, -24, 1.3, 1.1, 1.4],
+  ].forEach((r) => rock(b, ...r));
+
+  // Floating-height stepping logs around the east side.
+  [[3.5, 22.5, 1.4], [5.5, 24.5, 2.3], [24, 20, 1.5], [26.5, 17.5, 2.4], [28, 14.5, 3.2]].forEach(([x, z, h]) => {
+    const y = groundHeight(x, z);
+    b.add(tube([v3(x, y - 0.5, z), v3(x, y + h, z)], () => 0.55, 9), (p, i) => (Math.min(p[i + 1], p[i + 4], p[i + 7]) > y + h - 0.01 ? 0xe2bd84 : BARK), { material: 'wood' });
+  });
+
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(b.positions), 3));
+  geometry.setAttribute('objectId', new BufferAttribute(new Uint16Array(b.ids), 1));
+  return { collision: new CollisionWorld(geometry, b.objects), positions: b.positions, colors: b.colors, leaves: b.leaves };
+}
+
+function bakeLight({ collision, positions, colors, leaves }) {
+  const ray = new Ray(v3(), SUN), o = v3(), n = v3(), a = v3(), b = v3(), c = v3();
+  const lit = new Map(); // shared vertices cast one shadow ray
+  const sunlight = (x, y, z) => {
+    const key = Math.round((x + 60) * 50) * 2 ** 26 + Math.round((y + 20) * 50) * 2 ** 13 + Math.round((z + 60) * 50);
+    let s = lit.get(key);
+    if (s !== undefined) return s;
+    o.set(x, y, z).addScaledVector(SUN, 0.04);
+    ray.origin.copy(o);
+    s = collision.bvh.raycastFirst(ray, FrontSide) ? 0 : 1;
+    for (let i = 0; s > 0.25 && i < leaves.length; i++) {
+      a.subVectors(leaves[i].at, o);
+      const along = a.dot(SUN);
+      if (along > 0 && a.lengthSq() - along * along < leaves[i].size ** 2 * 0.8) s = 0.25;
+    }
+    lit.set(key, s);
+    return s;
+  };
+  const out = new Float32Array(colors.length);
+  for (let i = 0; i < positions.length; i += 9) {
+    a.fromArray(positions, i);
+    b.fromArray(positions, i + 3);
+    c.fromArray(positions, i + 6);
+    n.copy(c).sub(b).cross(o.copy(a).sub(b)).normalize();
+    const sun = Math.max(0, n.dot(SUN));
+    const sky = 0.5 + 0.5 * n.y;
+    for (let k = 0; k < 9; k += 3) {
+      const s = sun > 0 ? 0.95 * sun * sunlight(positions[i + k], positions[i + k + 1], positions[i + k + 2]) : 0;
+      out[i + k] = colors[i + k] * (0.26 + 0.16 * sky + s);
+      out[i + k + 1] = colors[i + k + 1] * (0.27 + 0.22 * sky + s * 0.95);
+      out[i + k + 2] = colors[i + k + 2] * (0.32 + 0.3 * sky + s * 0.8);
+    }
+  }
+  return out;
+}
+
+// A small tiling grain keeps depth and speed readable on otherwise flat colors.
+function grainTexture() {
+  const n = 64, data = new Uint8Array(n * n * 4);
+  for (let i = 0; i < n * n; i++) {
+    const blotch = Math.sin(((i % n) / n) * Math.PI * 4) * Math.sin((Math.floor(i / n) / n) * Math.PI * 4);
+    const v = 226 + blotch * 8 + rnd(-20, 20);
+    data.set([v, v, v, 255], i * 4);
+  }
+  const t = new DataTexture(data, n, n);
+  t.wrapS = t.wrapT = RepeatWrapping;
+  t.magFilter = LinearFilter;
+  t.minFilter = LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 2;
+  t.colorSpace = SRGBColorSpace;
+  t.needsUpdate = true;
+  return t;
+}
+
+const SECTORS = 4;
+
+function staticMeshes(data) {
+  const colors = bakeLight(data);
+  const { positions } = data;
+  const buckets = Array.from({ length: SECTORS * SECTORS }, () => ({ p: [], c: [], uv: [] }));
+  const a = v3(), b = v3();
+  for (let i = 0; i < positions.length; i += 9) {
+    const cell = (k) => Math.min(SECTORS - 1, Math.max(0, Math.floor(((positions[i + k] + positions[i + k + 3] + positions[i + k + 6]) / 300 + 0.5) * SECTORS)));
+    const bucket = buckets[cell(0) * SECTORS + cell(2)];
+    a.fromArray(positions, i + 3).sub(b.fromArray(positions, i));
+    b.fromArray(positions, i + 6).sub(new Vector3().fromArray(positions, i));
+    a.cross(b);
+    const ax = Math.abs(a.x), ay = Math.abs(a.y), az = Math.abs(a.z);
+    const [u, w] = ay >= ax && ay >= az ? [0, 2] : ax >= az ? [2, 1] : [0, 1];
+    for (let k = 0; k < 9; k += 3) {
+      bucket.p.push(positions[i + k], positions[i + k + 1], positions[i + k + 2]);
+      bucket.c.push(colors[i + k], colors[i + k + 1], colors[i + k + 2]);
+      bucket.uv.push(positions[i + k + u] * 0.6, positions[i + k + w] * 0.6);
+    }
+  }
+  const material = new MeshBasicMaterial({ vertexColors: true, map: grainTexture() });
+  return buckets.filter((s) => s.p.length).map((s) => {
+    const g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(new Float32Array(s.p), 3));
+    g.setAttribute('color', new BufferAttribute(new Float32Array(s.c), 3));
+    g.setAttribute('uv', new BufferAttribute(new Float32Array(s.uv), 2));
+    const mesh = new Mesh(g, material);
+    mesh.matrixAutoUpdate = false;
+    return mesh;
+  });
+}
+
+/** Shade a decoration by height and facing so it needs no lights. */
+function shaded(geometry, low, high) {
+  const g = geometry.index ? geometry.toNonIndexed() : geometry;
+  g.computeVertexNormals();
+  g.computeBoundingBox();
+  const p = g.getAttribute('position'), n = g.getAttribute('normal'), { min, max } = g.boundingBox;
+  const colors = new Float32Array(p.count * 3), c = new Color(), lo = new Color(low), hi = new Color(high);
+  for (let i = 0; i < p.count; i++) {
+    const facing = 0.5 + 0.5 * (n.getX(i) * SUN.x + n.getY(i) * SUN.y + n.getZ(i) * SUN.z);
+    c.copy(lo).lerp(hi, 0.5 * facing + (0.5 * (p.getY(i) - min.y)) / (max.y - min.y)).toArray(colors, i * 3);
+  }
+  g.setAttribute('color', new BufferAttribute(colors, 3));
+  g.deleteAttribute('normal');
+  g.deleteAttribute('uv');
+  return g;
+}
+
+function instances(geometry, material, list) {
+  const mesh = new InstancedMesh(geometry, material, list.length);
+  const m = new Matrix4(), q = new Quaternion(), e = new Euler(), c = new Color();
+  list.forEach(({ at, scale, yaw = 0, color }, i) => {
+    mesh.setMatrixAt(i, m.compose(at, q.setFromEuler(e.set(0, yaw, 0)), scale));
+    if (color !== undefined) mesh.setColorAt(i, c.set(color));
+  });
+  mesh.computeBoundingSphere();
+  mesh.matrixAutoUpdate = false;
+  return mesh;
+}
+
+export function createWorldView(data) {
+  const view = new Group();
+  view.add(...staticMeshes(data));
+
+  const plain = new MeshBasicMaterial({ vertexColors: true });
+  view.add(instances(shaded(new IcosahedronGeometry(1, 1), 0x6f7f78, 0xffffff), plain, data.leaves.map(({ at, size, color }) => ({ at, scale: v3(size, size * 0.72, size), yaw: rnd(0, 6), color }))));
+
+  const blade = new BufferGeometry();
+  const blades = [];
+  for (let i = 0; i < 4; i++) {
+    const a = i * 1.7, x = Math.cos(a), z = Math.sin(a);
+    blades.push(x * 0.05 - z * 0.035, 0, z * 0.05 + x * 0.035, x * 0.05 + z * 0.035, 0, z * 0.05 - x * 0.035, x * 0.17, 0.3 + 0.05 * i, z * 0.17);
+  }
+  blade.setAttribute('position', new BufferAttribute(new Float32Array(blades), 3));
+  const grass = [];
+  while (grass.length < 1300) {
+    const x = rnd(-35, 35), z = rnd(-35, 35);
+    if (Math.hypot(x, z) > 35 || Math.hypot(x - SPAWN_PATCH.x, z - SPAWN_PATCH.z) < 5.5 || Math.abs(groundHeight(x + 0.4, z) - groundHeight(x - 0.4, z)) > 0.5) continue;
+    const s = rnd(0.7, 1.4);
+    grass.push({ at: v3(x, groundHeight(x, z) - 0.03, z), scale: v3(s, s, s), yaw: rnd(0, 6) });
+  }
+  view.add(instances(shaded(blade, 0x3f8a35, 0xa9e066), new MeshBasicMaterial({ vertexColors: true, side: DoubleSide }), grass));
+
+  // Backdrop forest on the rim, out of reach.
+  const pine = mergeGeometries([
+    shaded(new CylinderGeometry(0.35, 0.5, 4, 5).translate(0, 1, 0), 0x4a3322, 0x7d5638),
+    shaded(new ConeGeometry(2.4, 5, 7).translate(0, 4.6, 0), 0x2c6a44, 0x58a457),
+    shaded(new ConeGeometry(1.7, 4.4, 7).translate(0, 7.6, 0), 0x327549, 0x6cb75f),
+  ]);
+  const rim = Array.from({ length: 130 }, (_, i) => {
+    const a = i * 2.39996, r = rnd(45, 49.5), s = rnd(0.8, 1.5);
+    const x = Math.max(-49, Math.min(49, Math.cos(a) * r)), z = Math.max(-49, Math.min(49, Math.sin(a) * r));
+    return { at: v3(x, groundHeight(x, z) - 0.3, z), scale: v3(s, s * rnd(0.9, 1.3), s), yaw: a };
+  });
+  view.add(instances(pine, plain, rim));
+
+  const dome = new SphereGeometry(180, 16, 10);
+  const colors = [], c = new Color(), zenith = new Color(0x3f8fdc);
+  const p = dome.getAttribute('position');
+  for (let i = 0; i < p.count; i++) c.copy(SKY).lerp(zenith, smooth(0, 0.8, p.getY(i) / 180)).toArray(colors, i * 3);
+  dome.setAttribute('color', new BufferAttribute(new Float32Array(colors), 3));
+  const sky = new Mesh(dome, new MeshBasicMaterial({ vertexColors: true, side: BackSide, fog: false, depthWrite: false }));
+  sky.renderOrder = 1; // after the opaque world, so hidden sky pixels are never shaded
+  view.add(sky);
+  return view;
+}

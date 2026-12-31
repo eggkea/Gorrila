@@ -1,0 +1,49 @@
+// Wire format and limits shared by the client and the server.
+export const POSE_RATE = 20; // client -> server poses and server -> client snapshots per second
+export const MAX_PLAYERS = 10;
+export const POSE_BYTES = 43; // flags u8 + 3 parts * (position 3 * i16 + quaternion 4 * i16)
+export const SNAPSHOT_HEADER = 5; // server time u32 + count u8
+export const SNAPSHOT_ENTRY = 2 + POSE_BYTES; // id u8 + pose age in ms u8 + pose
+const POSITION_SCALE = 500; // 2 mm steps, +-65 m
+const ROTATION_SCALE = 32767;
+
+export const SPAWN = { x: 0, z: 9, radius: 3 };
+export const BOUNDS = { radius: 47, minY: -6, maxY: 45 };
+
+export const COLORS = [0xff5a3c, 0xffa62b, 0xffe14d, 0x6fdc5b, 0x2ec4b6, 0x3fa7ff, 0x7a6bff, 0xff6fb5, 0xf2f2f2, 0x6b4a34];
+
+/** pose: { flags, parts: [head, left, right] }, each part { p: {x,y,z}, q: {x,y,z,w} } */
+export function writePose(view, at, pose) {
+  view.setUint8(at++, pose.flags);
+  for (const { p, q } of pose.parts) {
+    for (const v of [p.x, p.y, p.z]) at = i16(view, at, v * POSITION_SCALE);
+    for (const v of [q.x, q.y, q.z, q.w]) at = i16(view, at, v * ROTATION_SCALE);
+  }
+}
+
+function i16(view, at, v) {
+  view.setInt16(at, Math.max(-32768, Math.min(32767, Math.round(v))), true);
+  return at + 2;
+}
+
+export function readPose(view, at, pose) {
+  pose.flags = view.getUint8(at++);
+  for (const { p, q } of pose.parts) {
+    p.x = view.getInt16(at, true) / POSITION_SCALE;
+    p.y = view.getInt16(at + 2, true) / POSITION_SCALE;
+    p.z = view.getInt16(at + 4, true) / POSITION_SCALE;
+    q.x = view.getInt16(at + 6, true) / ROTATION_SCALE;
+    q.y = view.getInt16(at + 8, true) / ROTATION_SCALE;
+    q.z = view.getInt16(at + 10, true) / ROTATION_SCALE;
+    q.w = view.getInt16(at + 12, true) / ROTATION_SCALE;
+    at += 14;
+  }
+  return pose;
+}
+
+export const cleanName = (s) =>
+  String(s ?? '').replace(/[^\p{L}\p{N} _.!-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16).trim() || 'Gorilla';
+
+export const cleanRoom = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || 'PUBLIC';
+
+export const cleanColor = (c) => (Number.isInteger(c) && c >= 0 && c <= 0xffffff ? c : COLORS[0]);

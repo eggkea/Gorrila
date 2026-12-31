@@ -1,0 +1,136 @@
+// Everything is synthesized, so there is nothing to download. One-shots are short node chains the browser frees itself.
+const SURFACES = {
+  grass: { freq: 420, q: 0.8, decay: 0.09, gain: 0.7 },
+  wood: { freq: 780, q: 3.5, decay: 0.11, gain: 1.1 },
+  stone: { freq: 1900, q: 1.6, decay: 0.06, gain: 0.9 },
+  slick: { freq: 3200, q: 1.2, decay: 0.12, gain: 0.5 },
+};
+
+export class Sound {
+  #ctx = null;
+  #volume = 0.7;
+
+  /** Must run inside a user gesture. Safe to call repeatedly. */
+  start() {
+    if (this.#ctx) return void this.#ctx.resume();
+    const ctx = (this.#ctx = new AudioContext({ latencyHint: 'interactive' }));
+    this.master = ctx.createGain();
+    this.master.gain.value = this.#volume;
+    this.master.connect(ctx.destination);
+
+    const noise = (this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate));
+    const data = noise.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+
+    this.breeze = this.#loop(380, 0.035); // always there, quiet
+    this.rush = this.#loop(900, 0); // air rushing past, follows speed
+    this.#birds();
+  }
+
+  setVolume(v) {
+    this.#volume = v;
+    this.master?.gain.setTargetAtTime(v, this.#ctx.currentTime, 0.05);
+  }
+
+  /** Pause everything while the page is hidden. */
+  suspend(hidden) {
+    if (hidden) this.#ctx?.suspend();
+    else this.#ctx?.resume();
+  }
+
+  update({ p, q }, speed) {
+    if (!this.#ctx) return;
+    const now = this.#ctx.currentTime, l = this.#ctx.listener;
+    const fx = -2 * (q.x * q.z + q.w * q.y), fy = -2 * (q.y * q.z - q.w * q.x), fz = -(1 - 2 * (q.x * q.x + q.y * q.y));
+    if (l.positionX) {
+      l.positionX.value = p.x; l.positionY.value = p.y; l.positionZ.value = p.z;
+      l.forwardX.value = fx; l.forwardY.value = fy; l.forwardZ.value = fz;
+    } else {
+      l.setPosition(p.x, p.y, p.z);
+      l.setOrientation(fx, fy, fz, 0, 1, 0);
+    }
+    const k = Math.min(1, Math.max(0, (speed - 2.5) / 10));
+    this.rush.gain.gain.setTargetAtTime(k * k * 0.35, now, 0.08);
+    this.rush.filter.frequency.setTargetAtTime(500 + 1400 * k, now, 0.08);
+  }
+
+  /** A hand landing on a surface. */
+  slap(at, material, speed) {
+    if (!this.#ctx || this.#ctx.state !== 'running') return;
+    const s = SURFACES[material] ?? SURFACES.stone;
+    const source = this.#ctx.createBufferSource();
+    source.buffer = this.noise;
+    source.playbackRate.value = 0.85 + Math.random() * 0.3;
+    const filter = this.#filter('bandpass', s.freq * (0.9 + Math.random() * 0.2), s.q);
+    const gain = this.#envelope(s.gain * Math.min(1, 0.15 + speed / 7), s.decay);
+    source.connect(filter).connect(gain).connect(this.#panner(at));
+    source.start(0, Math.random(), s.decay * 5);
+  }
+
+  /** Launching off a surface. */
+  whoosh(at, speed) {
+    if (!this.#ctx || this.#ctx.state !== 'running') return;
+    const now = this.#ctx.currentTime;
+    const source = this.#ctx.createBufferSource();
+    source.buffer = this.noise;
+    const filter = this.#filter('bandpass', 350, 1.2);
+    filter.frequency.exponentialRampToValueAtTime(1300, now + 0.16);
+    const gain = this.#envelope(0.22 * Math.min(1, speed / 6.5), 0.13);
+    source.connect(filter).connect(gain).connect(this.#panner(at));
+    source.start(0, Math.random(), 0.5);
+  }
+
+  #filter(type, frequency, q) {
+    const f = this.#ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = frequency;
+    f.Q.value = q;
+    return f;
+  }
+
+  #envelope(peak, decay) {
+    const g = this.#ctx.createGain(), now = this.#ctx.currentTime;
+    g.gain.setValueAtTime(peak, now);
+    g.gain.exponentialRampToValueAtTime(0.0005, now + decay * 4);
+    return g;
+  }
+
+  #panner({ x, y, z }) {
+    // equalpower instead of HRTF: a fraction of the cost on Quest 2
+    const p = new PannerNode(this.#ctx, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: 1.2, rolloffFactor: 1.4, positionX: x, positionY: y, positionZ: z });
+    p.connect(this.master);
+    return p;
+  }
+
+  #loop(frequency, level) {
+    const source = this.#ctx.createBufferSource();
+    source.buffer = this.noise;
+    source.loop = true;
+    const filter = this.#filter('lowpass', frequency, 0.5), gain = this.#ctx.createGain();
+    gain.gain.value = level;
+    source.connect(filter).connect(gain).connect(this.master);
+    source.start();
+    return { filter, gain };
+  }
+
+  #birds() {
+    const chirp = () => {
+      setTimeout(chirp, 2500 + Math.random() * 7000);
+      if (this.#ctx.state !== 'running') return;
+      const a = Math.random() * 6.28, out = this.#panner({ x: Math.cos(a) * 14, y: 9, z: Math.sin(a) * 14 });
+      const base = 2200 + Math.random() * 1800, notes = 2 + Math.floor(Math.random() * 4);
+      for (let i = 0; i < notes; i++) {
+        const t = this.#ctx.currentTime + i * 0.13, osc = this.#ctx.createOscillator(), g = this.#ctx.createGain();
+        osc.frequency.setValueAtTime(base * (1 + 0.15 * Math.random()), t);
+        osc.frequency.exponentialRampToValueAtTime(base * 1.35, t + 0.08);
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(0.5, t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+        osc.connect(g).connect(out);
+        osc.start(t);
+        osc.stop(t + 0.12);
+      }
+    };
+    setTimeout(chirp, 1500);
+  }
+}

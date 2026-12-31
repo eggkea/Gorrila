@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Run, jump and climb with your arms. A multiplayer VR game in your browser." />
+    <meta name="theme-color" content="#1d3a2a" />
+    <title>Gorilla VR</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦍</text></svg>" />
+    <script type="module" src="./src/main.js"></script>
+  </head>
+  <body>
+    <canvas id="view" aria-label="Game view"></canvas>
+    <div id="crosshair" hidden></div>
+    <p id="hint" hidden><kbd>WASD</kbd> run · <kbd>Space</kbd> jump · hold <kbd>left</kbd>/<kbd>right mouse</kbd> to grab · <kbd>R</kbd> respawn · <kbd>Esc</kbd> menu</p>
+
+    <main id="menu">
+      <h1>Gorilla VR</h1>
+      <p id="status" role="status"><i></i><span>Loading the forest…</span></p>
+
+      <form id="profile" autocomplete="off">
+        <label>Name <input id="name" maxlength="16" spellcheck="false" /></label>
+        <label>Room <input id="room" maxlength="10" spellcheck="false" placeholder="PUBLIC" /></label>
+        <fieldset>
+          <legend>Color</legend>
+          <div id="colors"></div>
+        </fieldset>
+      </form>
+
+      <div id="actions">
+        <button id="vr" class="primary" disabled>Enter VR</button>
+        <button id="play" disabled>Play on desktop</button>
+      </div>
+      <p id="vr-note" class="note"></p>
+
+      <details>
+        <summary>Settings</summary>
+        <label>Volume <input id="volume" type="range" min="0" max="1" step="0.05" /></label>
+        <label>Thumbstick turning
+          <select id="turn"><option value="snap">Snap</option><option value="smooth">Smooth</option><option value="off">Off</option></select>
+        </label>
+        <label>Controller vibration <input id="haptics" type="checkbox" /></label>
+      </details>
+    </main>
+  </body>
+</html>
