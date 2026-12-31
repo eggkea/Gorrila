@@ -1,4 +1,4 @@
-import { COLORS, cleanColor, cleanName, cleanRoom } from '../../shared/protocol.js';
+import { COLORS, cleanColor, cleanName, cleanRoom, cleanWear } from '../../shared/protocol.js';
 
 const KEY = 'gorilla-vr';
 const FIRST = ['Swift', 'Mossy', 'Jolly', 'Sleepy', 'Brave', 'Dizzy', 'Mango', 'Turbo'];
@@ -22,18 +22,24 @@ const values = {
   turn: TURNS.includes(saved.turn) ? saved.turn : 'snap',
   volume: saved.volume >= 0 && saved.volume <= 1 ? saved.volume : 0.7,
   haptics: saved.haptics !== false,
+  wear: cleanWear(saved.wear),
+  key: /^[\w-]{16,64}$/.test(saved.key) ? saved.key : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''), // recognises this browser
 };
 const listeners = new Set();
+const save = () => {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(values));
+  } catch {
+    // not persisted, still applies to this visit
+  }
+};
+save();
 
 export const settings = {
   get: () => values,
   set(changes) {
     Object.assign(values, changes);
-    try {
-      localStorage.setItem(KEY, JSON.stringify(values));
-    } catch {
-      // not persisted, still applies to this visit
-    }
+    save();
     for (const fn of listeners) fn(values, changes);
   },
   onChange: (fn) => listeners.add(fn),

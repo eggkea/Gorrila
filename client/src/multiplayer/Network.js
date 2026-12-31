@@ -86,14 +86,18 @@ export class Network {
     socket.onclose = ({ code }) => {
       this.#drop();
       if (code === 4002) return this.#set('full');
+      if (code === 4003) {
+        this.#set('removed');
+        return void (this.#timer = setTimeout(() => this.connect(this.profile), 62_000));
+      }
       this.#set('reconnecting');
       this.#timer = setTimeout(() => this.connect(this.profile), Math.min(15000, 1000 * 2 ** this.#retry++) * (0.75 + Math.random() / 2));
     };
   }
 
-  setProfile({ name, color }) {
-    Object.assign(this.profile, { name, color });
-    if (this.#socket?.readyState === 1) this.#send({ t: 'profile', name, color });
+  setProfile({ name, color, wear }) {
+    Object.assign(this.profile, { name, color, wear });
+    if (this.#socket?.readyState === 1) this.#send({ t: 'profile', name, color, wear });
   }
 
   /** Called every frame; sends at POSE_RATE. */

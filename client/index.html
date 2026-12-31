@@ -12,7 +12,7 @@
   <body>
     <canvas id="view" aria-label="Game view"></canvas>
     <div id="crosshair" hidden></div>
-    <p id="hint" hidden><kbd>WASD</kbd> run · <kbd>Space</kbd> jump · hold <kbd>left</kbd>/<kbd>right mouse</kbd> to reach · <kbd>E</kbd> weapon · <kbd>R</kbd> respawn · <kbd>Esc</kbd> menu</p>
+    <p id="hint" hidden><kbd>WASD</kbd> run · <kbd>Space</kbd> jump · hold <kbd>left</kbd>/<kbd>right mouse</kbd> to reach · <kbd>E</kbd> pick up or grab · <kbd>click</kbd> use · <kbd>right mouse</kbd> scope · <kbd>Q</kbd> monster ability · <kbd>R</kbd> respawn · <kbd>Esc</kbd> menu</p>
 
     <main id="menu">
       <h1>Gorilla VR</h1>
@@ -32,6 +32,7 @@
         <button id="play" disabled>Play on desktop</button>
       </div>
       <p id="vr-note" class="note"></p>
+      <button id="stop" hidden>Stop this mode, back to free play</button>
 
       <details>
         <summary>Settings</summary>

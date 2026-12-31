@@ -1,4 +1,5 @@
 import { Quaternion, Vector3 } from 'three';
+import { PRISON_Y } from '../../../shared/prison.js';
 import { SPAWN } from '../../../shared/protocol.js';
 import { Locomotion } from '../game/Locomotion.js';
 import { BODY_BOTTOM, PlayerBody } from '../game/Physics.js';
@@ -7,6 +8,7 @@ import { newTracked } from './VRInput.js';
 
 const UP = new Vector3(0, 1, 0);
 const forward = new Vector3();
+const q3 = new Vector3();
 const q = new Quaternion();
 const before = [new Vector3(), new Vector3()];
 
@@ -25,6 +27,9 @@ export class Player {
   rotation = new Quaternion();
   tracked = newTracked(); // latest input, rig space
   lost = [false, false]; // arms that were cut off
+  spawn = SPAWN; // { x, z, radius }
+  zone = 'forest';
+  scale = 1;
   pose = newPose(); // world space, for rendering and the network
   #previous = newTracked();
   #lastTouch = [0, 0];
@@ -38,16 +43,34 @@ export class Player {
   }
 
   respawn() {
-    const a = Math.random() * Math.PI * 2, r = Math.random() * SPAWN.radius;
-    const x = SPAWN.x + Math.cos(a) * r, z = SPAWN.z + Math.sin(a) * r;
-    this.loco.head.set(x, groundHeight(x, z) + BODY_BOTTOM + 0.35, z);
+    const { spawn } = this, a = Math.random() * Math.PI * 2, r = Math.random() * spawn.radius;
+    const x = spawn.x + Math.cos(a) * r, z = spawn.z + Math.sin(a) * r;
+    this.loco.head.set(x, (this.zone === 'prison' ? PRISON_Y : groundHeight(x, z)) + BODY_BOTTOM * this.scale + 0.35, z);
     this.rebase();
+  }
+
+  /** Become another size and go to a place. */
+  place({ spawn, zone, scale = 1, push = 1 }) {
+    Object.assign(this, { spawn, zone, scale });
+    this.loco.scale = this.body.scale = scale;
+    this.loco.push = push;
+    this.respawn();
+  }
+
+  /** Held by a monster: hang from a point instead of moving by oneself. */
+  carry(to) {
+    const { loco } = this;
+    this.#place(1);
+    loco.shift(q3.subVectors(to, loco.head));
+    loco.reset();
+    this.#keep();
+    this.#updatePose();
   }
 
   /** Keep the head where it is in the world while tracking origin, input device or spawn point change. */
   rebase() {
     const { loco, tracked } = this;
-    loco.rig.copy(tracked.head.p).applyQuaternion(this.rotation).negate().add(loco.head);
+    loco.rig.copy(tracked.head.p).multiplyScalar(this.scale).applyQuaternion(this.rotation).negate().add(loco.head);
     this.#place(1);
     loco.reset();
     this.#keep();
@@ -86,7 +109,7 @@ export class Player {
 
   #place(t) {
     const { loco, tracked } = this, was = this.#previous;
-    const toWorld = (out, from, to) => out.lerpVectors(from, to, t).applyQuaternion(this.rotation).add(loco.rig);
+    const toWorld = (out, from, to) => out.lerpVectors(from, to, t).multiplyScalar(this.scale).applyQuaternion(this.rotation).add(loco.rig);
     toWorld(loco.head, was.head.p, tracked.head.p);
     tracked.hands.forEach((hand, i) => {
       loco.hands[i].active = hand.active && !this.lost[i];
@@ -102,7 +125,7 @@ export class Player {
   #updatePose() {
     const { loco, pose, tracked, rotation } = this;
     const [head, ...hands] = pose.parts;
-    head.p.copy(tracked.head.p).applyQuaternion(rotation).add(loco.rig);
+    head.p.copy(tracked.head.p).multiplyScalar(this.scale).applyQuaternion(rotation).add(loco.rig);
     head.q.multiplyQuaternions(rotation, tracked.head.q);
     hands.forEach((h, i) => {
       h.p.copy(loco.hands[i].position);

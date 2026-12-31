@@ -1,7 +1,6 @@
 import { Matrix4, Vector3 } from 'three';
 import { PART } from '../../../shared/weapons.js';
-import { NECK } from '../player/damageShader.js';
-import { pivotOf, segment } from '../player/PlayerModel.js';
+import { segment } from '../player/PlayerModel.js';
 import { Hit } from './Collision.js';
 import { GRAVITY } from './Physics.js';
 
@@ -23,14 +22,6 @@ const z = new Vector3();
 const basis = new Matrix4();
 const rest = new Matrix4();
 
-const HEAD = [['neck', v(0, NECK, 0), 'torso', 0.07], ['top', v(0, 0.47, 0), 'head', 0.07], ['front', v(0, 0.38, -0.08), 'head', 0.055], ['side', v(0.07, 0.38, 0.01), 'head', 0.055]];
-const HEAD_LINKS = [['neck', 'top'], ['neck', 'front'], ['neck', 'side'], ['top', 'front'], ['top', 'side'], ['front', 'side']];
-const armPoints = (s, out) => [
-  ['shoulder' + s, v(out * 0.122, 0.218, 0), 'torso', 0.06], ['elbow' + s, v(out * 0.408, 0.22, 0.053), 'fore' + s, 0.05],
-  ['wrist' + s, v(out * 0.72, 0.224, 0.045), 'hand' + s, 0.04], ['tip' + s, v(out * 0.83, 0.225, 0.04), 'hand' + s, 0.028],
-];
-const armLinks = (s) => [['shoulder' + s, 'elbow' + s], ['elbow' + s, 'wrist' + s], ['wrist' + s, 'tip' + s], ['shoulder' + s, 'wrist' + s, 0.14, LONG], ['elbow' + s, 'tip' + s, 0.3, LONG]];
-
 export class Ragdoll {
   points = new Map();
   links = [];
@@ -38,60 +29,62 @@ export class Ragdoll {
   still = 0;
   #owed = 0;
 
-  /**
-   * @param model  posed PlayerModel that this now drives
-   * @param part   the severed piece it shows, or -1 for the body with its `cuts` missing
-   */
+  /** @param model posed PlayerModel that this now drives, whole or a severed piece */
   constructor(world, model, { velocity = v(0, 0, 0), kick = v(0, 0, 0), kicked = PART.torso } = {}) {
     this.world = world;
     this.model = model;
-    const { uPart, uCut } = model.damage, part = uPart.value, cuts = [uCut.value.x, uCut.value.y];
-    const head = part < 0 || part === PART.head;
-    if (head) this.#add(HEAD, HEAD_LINKS);
-    if (part < 0) this.#add([['base', v(0, -0.01, 0), 'torso', 0.1]], []);
+    const { head, torso, arms, size } = model.asset.doll;
+    // Only parts with something left to see are simulated. What was cut away from those stays as weight that keeps the
+    // joints right, but touches nothing.
+    const left = (points) => points.some(([, at]) => !model.hidden(at));
     this.arms = [];
+    if (left(torso)) this.#add(torso);
+    else if (left(head)) this.#add([torso[0]]);
+    if (left(head)) this.#add(head);
     for (const [i, s] of ['L', 'R'].entries()) {
-      if (part >= 0 && part !== PART.armL + i) continue;
-      const points = armPoints(s, i ? 1 : -1);
-      this.#add(points, armLinks(s));
-      const pole = v(0, 0, 0).setFromMatrixColumn(model.bones['fore' + s].matrixWorld, 2).normalize();
-      this.arms.push({ s, pole });
-      // What was cut away is still simulated, which keeps the elbow joint, but touches nothing.
-      for (const [name, at] of points) if (part < 0 ? Math.abs(at.x) > cuts[i] : Math.abs(at.x) < cuts[i]) this.points.get(name).r = part < 0 || name.startsWith('elbow') ? 0 : 0.045;
+      if (!left(arms[i])) continue;
+      if (!this.points.has('shoulder' + s)) this.#add([torso[2 + i]]);
+      this.#add(arms[i]);
+      this.arms.push({ s, pole: v(0, 0, 0).setFromMatrixColumn(model.bones['fore' + s].matrixWorld, 2).normalize() });
+      for (const [a, b] of [['shoulder', 'elbow'], ['elbow', 'wrist'], ['wrist', 'tip']]) this.#link(a + s, b + s);
+      this.#link('shoulder' + s, 'wrist' + s, 0.14 * size, LONG);
+      this.#link('elbow' + s, 'tip' + s, 0.3 * size, LONG);
     }
-    if (part < 0) {
-      if (uCut.value.z) for (const name of ['top', 'front', 'side']) this.points.get(name).r = 0;
-      const torso = ['neck', 'base', 'shoulderL', 'shoulderR'];
-      torso.forEach((a, i) => torso.slice(i + 1).forEach((b) => this.#link(a, b)));
-      this.#link('front', 'base', 0.3, LONG);
+    const rigid = (names) => names.forEach((a, i) => names.slice(i + 1).forEach((b) => this.#link(a, b)));
+    if (this.points.has('top')) rigid(['neck', 'top', 'front', 'side']);
+    if (this.points.has('base')) {
+      rigid(['neck', 'base', 'shoulderL', 'shoulderR']);
+      this.#link('front', 'base', 0.3 * size, LONG);
       for (const s of 'LR') {
-        this.#link('top', 'shoulder' + s, 0.2, LONG);
-        this.#link('elbow' + s, 'base', 0.17, LONG);
-        this.#link('wrist' + s, 'neck', 0.13, LONG);
-        this.#link('wrist' + s, 'base', 0.13, LONG);
+        this.#link('top', 'shoulder' + s, 0.2 * size, LONG);
+        this.#link('elbow' + s, 'base', 0.17 * size, LONG);
+        this.#link('wrist' + s, 'neck', 0.13 * size, LONG);
+        this.#link('wrist' + s, 'base', 0.13 * size, LONG);
       }
     }
     // Skin near a cut is shared with bones on the other side; those must come along or it stretches.
-    this.followers = part < 0 ? (uCut.value.z ? [['head', 'torso']] : []) : part === PART.head ? ['torso', 'upperL', 'upperR'].map((b) => [b, 'head']) : [['torso', 'upper' + 'LR'[part - PART.armL]]];
+    const driven = [...(this.points.has('base') ? ['torso'] : []), ...(this.points.has('top') ? ['head'] : []), ...this.arms.map(({ s }) => 'upper' + s)];
+    this.followers = model.asset.names.filter((n) => !driven.includes(n) && !this.arms.some(({ s }) => n === 'fore' + s || n === 'hand' + s)).map((n) => [n, n === 'jaw' && driven.includes('head') ? 'head' : driven[0]]);
     const near = { [PART.head]: 'top', [PART.torso]: 'base', [PART.armL]: 'elbowL', [PART.armR]: 'elbowR' }[kicked];
     for (const [name, p] of this.points) p.was.copy(p.at).addScaledVector(velocity, -STEP).addScaledVector(kick, -STEP * (name === near ? 1.6 : 0.5));
   }
 
-  #add(points, links) {
+  #add(points) {
     for (const [name, at, bone, r] of points) {
-      const p = at.clone().sub(pivotOf(bone)).applyMatrix4(this.model.bones[bone].matrixWorld);
-      this.points.set(name, { rest: at, at: p, was: p.clone(), r });
+      const p = at.clone().sub(this.model.asset.pivots[bone]).applyMatrix4(this.model.bones[bone].matrixWorld);
+      this.points.set(name, { rest: at, at: p, was: p.clone(), r: this.model.hidden(at) ? 0 : r });
     }
-    for (const link of links) this.#link(...link);
   }
 
   #link(a, b, min, max) {
-    const p = this.points.get(a), q = this.points.get(b), length = p.rest.distanceTo(q.rest);
+    const p = this.points.get(a), q = this.points.get(b);
+    if (!p || !q) return;
+    const length = p.rest.distanceTo(q.rest);
     this.links.push({ p, q, min: min ?? length, max: max ?? length });
   }
 
   get center() {
-    return this.points.values().next().value.at;
+    return [...this.points.values()].find((p) => p.r)?.at ?? this.points.values().next().value.at;
   }
 
   update(dt) {
@@ -149,9 +142,10 @@ export class Ragdoll {
         segment(bones[bone + s].matrixWorld, from.rest, to.rest, from.at, to.at, pole);
       }
     }
+    const { pivots } = this.model.asset;
     for (const [bone, leader] of this.followers) {
       const lead = bones[leader].matrixWorld;
-      d.subVectors(pivotOf(bone), pivotOf(leader)).applyMatrix4(lead);
+      d.subVectors(pivots[bone], pivots[leader]).applyMatrix4(lead);
       bones[bone].matrixWorld.copy(lead).setPosition(d);
     }
   }
@@ -165,7 +159,7 @@ export class Ragdoll {
     };
     frame(rest, 'rest').transpose();
     matrix.multiplyMatrices(frame(basis, 'at'), rest);
-    d.subVectors(pivotOf(bone), origin.rest).applyMatrix4(matrix).add(origin.at);
+    d.subVectors(this.model.asset.pivots[bone], origin.rest).applyMatrix4(matrix).add(origin.at);
     matrix.setPosition(d);
   }
 }

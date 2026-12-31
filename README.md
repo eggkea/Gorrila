@@ -1,6 +1,6 @@
 # Gorilla VR
 
-A multiplayer VR game that runs in the browser. You have no legs and no joystick movement: you run, jump and climb by pushing your hands against the world. Everyone starts in a hollow stump ringed with 30 weapons, and the fighting is bloody: wounds open, arms and heads come off, bodies go limp. Built with Three.js and WebXR for Meta Quest 2 and 3, with a small Node.js WebSocket server.
+A multiplayer VR game that runs in the browser. You have no legs and no joystick movement: you run, jump and climb by pushing your hands against the world. Everyone starts in a hollow stump ringed with 31 weapons in a gloomy forest with three army posts. The fighting is bloody: blades cut bodies exactly where they pass, wounds bleed until someone puts a band-aid on them, bodies go limp. Built with Three.js and WebXR for Meta Quest 2 and 3, with a small Node.js WebSocket server.
 
 ## Run it
 
@@ -37,19 +37,39 @@ Then open `http://localhost:5173` in the Quest Browser.
 | Jump | Push down hard with both hands | `Space` |
 | Climb, push off | Press a hand on a surface and pull or push | Hold left/right mouse, then look around |
 | Pick up, drop, throw a weapon | Hold the grip button near it, let go | `E` |
-| Use a weapon | Trigger; swing blades by hand | Left mouse |
+| Use a weapon | Trigger; swing blades and the boxing glove by hand | Left mouse |
+| Look through a scope | Bring the gun's eyepiece to your eye | Hold right mouse |
+| Band-aid | Hold it to a wound, yours or someone else's | Left mouse: whoever is in front of you, or else yourself |
+| Put on an accessory, take it off | Touch it on its stand in the wardrobe | Click it |
+| Change the game mode | Poke a blue key on the computer in the stump | Click it |
+| As the monster: catch, throw | Grip near a gorilla, swing and let go | `E`, `E` again |
+| As the monster: tear apart | Grip with both hands and pull | Hold left mouse while holding someone |
+| As the monster: ability | Trigger | `Q` |
 | Change room | Poke the keys of the computer in the stump | Click its keys |
 | Turn | Right thumbstick | Mouse |
 | Menu | A, B, X or Y | `Esc` |
 | Respawn | In the menu | `R` |
 
+The wardrobe is under the meadow: follow the sign down the ramp in front of the stump. It has sunglasses, a top hat and a mirror. Everyone sees what you wear, and your browser remembers it.
+
 Type a code at the computer, or add `?room=NAME` to the address, to share a private room. `PUBLIC` overflows into new rooms of 10.
+
+## Game modes
+
+Anyone can change the mode at the computer between rounds; everybody in the room plays it.
+
+- **Free play**: no rules.
+- **Monster** (2 or more players): after 15 seconds in the lobby one random player picks a monster and hunts for 2 minutes. It is twice as big, faster than the gorillas, and has 1500 health plus 1500 per gorilla. *Crystal* makes spikes burst out of the ground; *Grinner* shrieks, so gorillas nearby drop their weapons and can hardly see.
+- **Prison AI** (1 or more): everyone is an orange prisoner, three computer-controlled cops patrol with guns.
+- **Prison VS** (2 or more): two random players (one if there are fewer than four) are blue cops with guns, the rest are prisoners.
+
+Prisoners win by getting outside the wall: through the main gate, through a drain, or over the roofs. Every 45 seconds the lights go out for 30: prisoners still see, cops hardly do.
 
 ## Deploy
 
 One service can host everything, which is the simplest setup.
 
-**Render (free, uses `render.yaml`)**: push this repository to GitHub, then in Render choose *New > Blueprint* and pick it. You get an `https://….onrender.com` address that works on Quest. Free services sleep after 15 minutes without traffic, so the first visit afterwards takes about a minute.
+**Render (free, uses `render.yaml`)**: push this repository to GitHub, then in Render choose *New > Blueprint* and pick it. You get an `https://….onrender.com` address that works on Quest. Free services sleep after 15 minutes without traffic, so the first visit afterwards takes about a minute. They also lose their files whenever they sleep, restart or deploy, and bans with them; a paid disk with `BANS_FILE` on it keeps them.
 
 **Anywhere else (Railway, Fly.io, a VPS)**: build with `npm ci --include=dev && npm run build`, start with `npm start`. The server listens on `PORT`, answers `/health`, and needs HTTPS in front.
 
@@ -66,19 +86,31 @@ client/src/game/Collision.js    continuous sphere casts against the map's triang
 client/src/game/World.js        the generated map and its baked lighting
 client/src/game/Weapons.js      holding, throwing, shooting and swinging
 client/src/game/Gore.js         blood, wounds, severed parts; Ragdoll.js moves the bodies
+client/src/game/Round.js        the mode on screen: timer, monster choice, night
+client/src/game/Claws.js        what monsters do
+client/src/game/Scope.js        magnified view in scopes
 client/src/game/Computer.js     the room computer in the stump
-client/src/player/              local player, VR and desktop input, player model, its insides, arm solving
+client/src/game/Wardrobe.js     accessories on their stands, and the mirror
+client/src/player/              local player, VR and desktop input, player model, arm solving
+client/src/player/damageShader.js  the inside of bodies, drawn only where one is open
 client/src/multiplayer/         connection, interpolation
 client/src/ui/                  page menu and in-VR menu
-server/                         HTTP, rooms, movement validation, weapons and damage
+server/                         HTTP, rooms, weapons and damage, rounds (modes.js), AI cops (cops.js)
+server/referee.js               the anticheat: checks moves and shots against the real map
+server/bans.js, admin.js        who may not play with others, and who decides that
+shared/wardrobe.js              where the room under the meadow is
+shared/modes.js                 times, health and abilities of the game modes
+shared/prison.js                the prison's walls, spawns and patrol routes
+shared/cuts.js                  which side of a cut falls off
 shared/weapons.js               weapon stats and combat rules used by both sides
 shared/protocol.js              wire format and limits used by both sides
 ```
 
 - **Movement** uses the constants shipped in GorillaLocomotion's prefab, except for stronger, flatter launches and heavier gravity. To change the feel, edit the top of `Locomotion.js`.
 - **Timestep** is fixed, and matched to the headset's refresh rate so each frame gets one step from its own tracking data. Tests check that jumps are the same height from 60 to 120 Hz.
-- **Networking**: your own movement never waits for the server. Poses are 43 bytes, 20 times a second; others are shown about 110 ms in the past, interpolated. The server rejects impossible moves and sends that player to spawn. It cannot detect subtler cheating, because clients simulate themselves.
-- **Combat**: the client reports what its shot or swing touched; the server checks the weapon, fire rate and distance, and decides damage, lost arms, death and respawn. It does not check line of sight or aim. Blood and ragdolls are worked out by each client, so bodies can lie differently on two screens.
-- **Rendering**: about 25 draw calls and 85k triangles for the map and weapons, plus two draw calls per player, three once wounded. No real-time shadows; the only textures are inside the two `.glb` files.
+- **Networking**: your own movement never waits for the server. Poses are 43 bytes, 20 times a second; others are shown about 110 ms in the past, interpolated.
+- **Anticheat**: the server builds the same map and refuses teleports, moves through walls, shots that do not start at the shooter, and hits that were not aimed at anyone or went through a wall. Those, and floating or moving too fast, add suspicion that fades with time; enough of it removes the player for a minute. Clients simulate their own bodies, so it cannot detect a program that aims well or moves believably.
+- **Combat**: the client reports what its shot or swing touched; the server checks the weapon, fire rate and distance, and decides damage, cuts, bleeding, death and respawn. Blood and ragdolls are worked out by each client, so bodies can lie differently on two screens.
+- **Rendering**: about 25 draw calls and 85k triangles for the map and weapons, plus two draw calls per player. Undamaged bodies use a plain shader; the one that paints flesh, bone and organs is only used on bodies that are open. No real-time shadows; the only textures are inside the `.glb` files.
 
 Movement code is adapted from GorillaLocomotion (MIT), see [THIRD_PARTY.md](THIRD_PARTY.md). This is a fan-made project, not affiliated with Another Axiom or Gorilla Tag.

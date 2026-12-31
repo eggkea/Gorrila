@@ -24,7 +24,6 @@ export class Sound {
 
     this.breeze = this.#loop(380, 0.035); // always there, quiet
     this.rush = this.#loop(900, 0); // air rushing past, follows speed
-    this.#birds();
   }
 
   setVolume(v) {
@@ -104,6 +103,19 @@ export class Sound {
     this.#tone(blunt ? 130 : 210, 60, 0.7, 0.03, out);
   }
 
+  /** A monster. High: a shriek; low: ground breaking open. */
+  roar(at, high) {
+    if (!this.#ctx || this.#ctx.state !== 'running') return;
+    const out = this.#panner(at, 9), now = this.#ctx.currentTime, source = this.#ctx.createBufferSource();
+    source.buffer = this.noise;
+    source.playbackRate.value = high ? 1.2 : 0.4;
+    const filter = this.#filter('bandpass', high ? 1900 : 260, high ? 5 : 1.5);
+    filter.frequency.exponentialRampToValueAtTime(high ? 700 : 90, now + 1.1);
+    source.connect(filter).connect(this.#envelope(1.6, 0.4)).connect(out);
+    source.start(0, Math.random(), 1.6);
+    for (const [from, to] of high ? [[1150, 420], [1240, 390], [610, 240]] : [[95, 34], [140, 40]]) this.#tone(from, to, 0.6, 0.32, out);
+  }
+
   click(at) {
     if (!this.#ctx || this.#ctx.state !== 'running') return;
     this.#tone(1500, 700, 0.35, 0.012, this.#panner(at));
@@ -149,26 +161,5 @@ export class Sound {
     source.connect(filter).connect(gain).connect(this.master);
     source.start();
     return { filter, gain };
-  }
-
-  #birds() {
-    const chirp = () => {
-      setTimeout(chirp, 2500 + Math.random() * 7000);
-      if (this.#ctx.state !== 'running') return;
-      const a = Math.random() * 6.28, out = this.#panner({ x: Math.cos(a) * 14, y: 9, z: Math.sin(a) * 14 });
-      const base = 2200 + Math.random() * 1800, notes = 2 + Math.floor(Math.random() * 4);
-      for (let i = 0; i < notes; i++) {
-        const t = this.#ctx.currentTime + i * 0.13, osc = this.#ctx.createOscillator(), g = this.#ctx.createGain();
-        osc.frequency.setValueAtTime(base * (1 + 0.15 * Math.random()), t);
-        osc.frequency.exponentialRampToValueAtTime(base * 1.35, t + 0.08);
-        g.gain.setValueAtTime(0, t);
-        g.gain.linearRampToValueAtTime(0.5, t + 0.02);
-        g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
-        osc.connect(g).connect(out);
-        osc.start(t);
-        osc.stop(t + 0.12);
-      }
-    };
-    setTimeout(chirp, 1500);
   }
 }

@@ -137,3 +137,21 @@ test('flailing in a closed room never escapes or clips', () => {
     assert.ok(moved > 1.5, 'expected the flailing to actually launch the player');
   }
 });
+
+test('monsters are faster than gorillas with the same arm movement', async () => {
+  const { MONSTERS } = await import('../shared/modes.js');
+  const distance = (scale, strength, speed) => {
+    const gait = (t) => {
+      const k = clamp01(((t - 0.5) * speed) / 0.7), lift = t > 0.5 + 0.7 / speed ? 0.4 : 0;
+      const at = (x) => [x * scale, (1.1 + lift) * scale, (-0.4 + 0.8 * k) * scale];
+      return { head: [0, 1.6 * scale, 0], left: at(-0.3), right: at(0.3) };
+    };
+    const sim = new Sim(boxWorld([FLOOR]), V(0, (REST + 0.11) * scale, 0), gait);
+    sim.body.scale = sim.loco.scale = scale;
+    sim.loco.push = strength;
+    return -sim.run(2.5).loco.head.z;
+  };
+  for (const { scale, push: strength } of Object.values(MONSTERS)) {
+    for (const speed of [2, 4, 6]) assert.ok(distance(scale, strength, speed) > 1.3 * distance(1, 1, speed), `at ${speed} m/s`);
+  }
+});

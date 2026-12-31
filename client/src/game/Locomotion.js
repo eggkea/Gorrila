@@ -55,6 +55,8 @@ export class Locomotion {
   lastRig = new Vector3();
   average = new Vector3();
   enabled = true;
+  scale = 1; // of the body: longer arms, bigger hands
+  push = 1; // launch strength
 
   constructor(world, body, hz = 72) {
     this.world = world;
@@ -95,7 +97,7 @@ export class Locomotion {
   #current(hand, out) {
     out.copy(hand.target);
     a.subVectors(out, this.head);
-    if (a.lengthSq() >= MAX_ARM_LENGTH * MAX_ARM_LENGTH) out.copy(this.head).add(a.setLength(MAX_ARM_LENGTH));
+    if (a.length() >= MAX_ARM_LENGTH * this.scale) out.copy(this.head).add(a.setLength(MAX_ARM_LENGTH * this.scale));
     return out;
   }
 
@@ -108,7 +110,7 @@ export class Locomotion {
 
   /** One fixed step, run after the body step. rig, head and hands[].target must hold this step's world values. */
   step() {
-    const { hands, body, dt } = this;
+    const { hands, body, dt, scale } = this, HAND = HAND_RADIUS * scale, HEAD = HEAD_RADIUS * scale;
     const [left, right] = hands;
 
     for (const h of hands) {
@@ -121,7 +123,7 @@ export class Locomotion {
       this.#current(h, current);
       travel.subVectors(current, h.position);
       travel.y -= 2 * GRAVITY * dt * dt;
-      if (this.#iterativeCast(h.position, HAND_RADIUS, travel, final, true, h)) {
+      if (this.#iterativeCast(h.position, HAND, travel, final, true, h)) {
         // While a hand keeps touching, its contact point is the zero point the body moves around.
         h.offset.subVectors(h.touching ? h.position : final, current);
         body.velocity.set(0, 0, 0);
@@ -135,10 +137,10 @@ export class Locomotion {
     // Keep the head out of geometry. The correction is relative to lastHead on purpose: a head pressed against a
     // wall keeps the motion gravity gave it this step instead of sticking.
     headMove.addVectors(this.head, move).sub(this.lastHead);
-    if (this.#iterativeCast(this.lastHead, HEAD_RADIUS, headMove, final, false, null)) {
+    if (this.#iterativeCast(this.lastHead, HEAD, headMove, final, false, null)) {
       move.subVectors(final, this.lastHead);
       headMove.subVectors(this.head, this.lastHead).add(move);
-      if (this.world.sphereCast(this.lastHead, 0, headMove, headMove.length() + HEAD_RADIUS * PRECISION * 0.999, outer)) {
+      if (this.world.sphereCast(this.lastHead, 0, headMove, headMove.length() + HEAD * PRECISION * 0.999, outer)) {
         move.subVectors(this.lastHead, this.head);
       }
     }
@@ -153,7 +155,7 @@ export class Locomotion {
       }
       const both = (left.colliding || left.touching) && (right.colliding || right.touching);
       travel.subVectors(current, h.position);
-      if (this.#iterativeCast(h.position, HAND_RADIUS, travel, final, !both, h)) {
+      if (this.#iterativeCast(h.position, HAND, travel, final, !both, h)) {
         h.position.copy(final);
         h.colliding = true;
       } else {
@@ -166,7 +168,7 @@ export class Locomotion {
     if ((left.colliding || right.colliding) && this.enabled) {
       const speed = this.average.length();
       if (speed > VELOCITY_LIMIT) {
-        body.velocity.copy(this.average).multiplyScalar(Math.min(JUMP_MULTIPLIER, MAX_JUMP_SPEED / speed));
+        body.velocity.copy(this.average).multiplyScalar(Math.min(JUMP_MULTIPLIER, (MAX_JUMP_SPEED * this.push) / speed));
         if (body.velocity.y > 0) body.velocity.y *= LIFT;
       }
     }
@@ -174,9 +176,9 @@ export class Locomotion {
     for (const h of hands) {
       if (h.colliding) {
         this.#current(h, current);
-        if (current.distanceTo(h.position) > UNSTICK_DISTANCE) {
+        if (current.distanceTo(h.position) > UNSTICK_DISTANCE * scale) {
           travel.subVectors(current, this.head);
-          if (!this.world.sphereCast(this.head, HAND_RADIUS * PRECISION, travel, travel.length() - HAND_RADIUS, unstick)) {
+          if (!this.world.sphereCast(this.head, HAND * PRECISION, travel, travel.length() - HAND, unstick)) {
             h.position.copy(current);
             h.colliding = false;
           }

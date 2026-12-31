@@ -1,6 +1,6 @@
 import { BatchedMesh, BufferGeometry, Line, LineBasicMaterial, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, IcosahedronGeometry, FrontSide, Quaternion, Ray, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { GRAB_REACH, HOMES, WEAPONS } from '../../../shared/weapons.js';
+import { AID_REACH, GRAB_REACH, WEAPONS, homeOf } from '../../../shared/weapons.js';
 import weaponsUrl from '../assets/weapons.glb?url';
 import { Hit } from './Collision.js';
 import { rayBody } from './hitTest.js';
@@ -13,6 +13,7 @@ const GUN_AIM = new Quaternion().setFromAxisAngle(X, -Math.PI / 2); // barrel al
 const BLADE_AIM = new Quaternion(); // blade out of the thumb side of the fist
 const UPRIGHT = new Quaternion().setFromAxisAngle(X, Math.PI / 2);
 const ON_SIDE = new Quaternion().setFromAxisAngle(Z, Math.PI / 2);
+const FLAT = new Quaternion();
 const FLY_STEP = 1 / 60;
 const TRACERS = 10, TRACER_LIFE = 0.06;
 const SWING_SPEED = 2.2; // meters per second at the tip before a blade does anything
@@ -38,6 +39,9 @@ export async function loadWeapons() {
 
 export class Weapons {
   items = WEAPONS.map(() => ({ holder: null, hand: 0, aim: new Quaternion(), rest: null, fly: null, kick: 0, p: new Vector3(), q: new Quaternion() }));
+  zone = 'forest';
+  issued = -1; // a weapon this player starts with
+  #keep = [false, false]; // held without gripping until the player grips once
   mine = [-1, -1]; // weapon in each of the local player's hands
   #next = [0, 0];
   #was = [0, 1].map(() => ({ grab: false, trigger: false, tip: null, body: new Vector3(), trail: [], swung: new Map() }));
@@ -75,6 +79,12 @@ export class Weapons {
     this.items.forEach((_, i) => this.#home(i));
   }
 
+  /** The scoped weapon in a hand, or null: { w, scope, item }. */
+  get scoped() {
+    const w = this.mine.find((i) => i >= 0 && WEAPONS[i].scope);
+    return w === undefined ? null : { w, scope: WEAPONS[w].scope, item: this.items[w] };
+  }
+
   get me() {
     return this.game.network.id;
   }
@@ -82,7 +92,9 @@ export class Weapons {
   // --- what the server says -------------------------------------------------------------------------------------
 
   /** Everything back in place, then the room's current state. */
-  sync(list) {
+  sync(list, zone = this.zone) {
+    this.zone = zone;
+    this.issued = -1;
     this.mine.fill(-1);
     this.items.forEach((_, i) => this.#home(i));
     for (const { w, id, hand, aim, rest } of list) {
@@ -93,11 +105,13 @@ export class Weapons {
 
   onGrab({ w, id, hand, aim }) {
     const item = this.items[w];
-    Object.assign(item, { holder: id, hand, rest: null, fly: null });
+    Object.assign(item, { holder: id, hand, rest: null, fly: null, gone: false });
+    this.mesh.setVisibleAt(w, true);
     item.aim.fromArray(aim);
     if (id === this.me) {
       this.mine[hand] = w;
       this.#was[hand].tip = null;
+      this.#keep[hand] = !this.#was[hand].grab;
       this.game.pulse(hand, 0.5, 40);
     }
     this.game.sound.click(item.p);
@@ -127,17 +141,20 @@ export class Weapons {
   }
 
   #home(w) {
-    const { x, y, z, angle } = HOMES[w], item = this.items[w];
-    Object.assign(item, { holder: null, rest: null, fly: null });
-    item.p.set(x, y, z);
-    // Standing on its stock, flat side outward.
-    item.q.setFromAxisAngle(Y, -angle).multiply(UPRIGHT);
+    const home = homeOf(this.zone, w), item = this.items[w];
+    Object.assign(item, { holder: null, rest: null, fly: null, gone: !home });
+    this.mesh.setVisibleAt(w, Boolean(home));
+    if (!home) return;
+    item.p.set(home.x, home.y, home.z);
+    // On a plinth: standing on its stock, flat side outward.
+    item.q.setFromAxisAngle(Y, -home.angle).multiply(home.flat ? (WEAPONS[w].kind === 'aid' ? FLAT : ON_SIDE) : UPRIGHT);
     this.#draw(w);
   }
 
   #rest(w, rest) {
     const item = this.items[w];
-    Object.assign(item, { rest, fly: null });
+    Object.assign(item, { rest, fly: null, gone: false });
+    this.mesh.setVisibleAt(w, true);
     item.p.fromArray(rest.p);
     item.q.setFromAxisAngle(Y, rest.yaw).multiply(ON_SIDE);
     this.#draw(w);
@@ -153,6 +170,7 @@ export class Weapons {
   /** @param view desktop only: { p, q } of the camera, which is what shots follow there */
   update(dt, hands, view) {
     this.items.forEach((item, w) => {
+      if (item.gone) return;
       item.kick = Math.max(0, item.kick - dt * 7);
       if (item.holder !== null) this.#place(w);
       else if (item.fly) this.#fly(w, dt);
@@ -213,8 +231,15 @@ export class Weapons {
     was.trail.push({ p: at.p.clone(), dt });
     if (was.trail.length > THROW_FRAMES) was.trail.shift();
     const grab = Boolean(hand.grab) && !dead && !player.lost[i], trigger = Boolean(hand.trigger) && !dead;
+    if (grab) this.#keep[i] = false;
+    if (this.game.role === 'monster') {
+      was.grab = grab;
+      return;
+    }
+    if (i === 1 && this.issued >= 0 && !dead && w < 0) this.#take(i, this.issued, hand, network);
     if (w >= 0) {
-      if (!grab) this.drop(i);
+      if (!grab && !this.#keep[i]) this.drop(i);
+      else if (WEAPONS[w].kind === 'aid') this.#bandage(i, w, trigger && !was.trigger, view);
       else if (WEAPONS[w].kind === 'melee') this.#swing(i, w, dt);
       else if (trigger && (WEAPONS[w].kind === 'auto' || !was.trigger)) this.#shoot(i, w, view);
     } else if (grab && !was.grab) this.#grab(i, at, hand, network);
@@ -226,7 +251,7 @@ export class Weapons {
   nearest(at, reach) {
     let best = -1;
     this.items.forEach((item, w) => {
-      if (item.holder !== null || item.fly) return;
+      if (item.holder !== null || item.fly || item.gone) return;
       tip.copy(this.muzzles[w]).applyQuaternion(item.q);
       const length = tip.lengthSq(), k = Math.min(1, Math.max(0, p.subVectors(at, item.p).dot(tip) / length));
       const d = p.copy(item.p).addScaledVector(tip, k).distanceTo(at);
@@ -236,15 +261,48 @@ export class Weapons {
   }
 
   #grab(i, at, hand, network) {
+    const w = this.nearest(at.p, hand.reach ?? GRAB_REACH);
+    if (w >= 0) this.#take(i, w, hand, network);
+  }
+
+  #take(i, w, hand, network) {
     const now = performance.now();
     if (now < this.#asked[i]) return;
-    const w = this.nearest(at.p, hand.reach ?? GRAB_REACH);
-    if (w < 0) return;
     this.#asked[i] = now + 300;
     let aim = BLADE_AIM;
-    if (WEAPONS[w].kind !== 'melee') aim = hand.ray ? hand.q.clone().invert().multiply(hand.ray.q) : GUN_AIM; // barrels follow the pointing ray
+    if (WEAPONS[w].fist) aim = GUN_AIM;
+    else if (WEAPONS[w].kind !== 'melee') aim = hand.ray ? hand.q.clone().invert().multiply(hand.ray.q) : GUN_AIM; // barrels follow the pointing ray
     const msg = { t: 'grab', w, hand: i, aim: aim.toArray().map((n) => Math.round(n * 1000) / 1000) };
     if (!network.send(msg)) this.onGrab({ ...msg, id: this.me });
+  }
+
+  /** Bleeding wounds near a point: { id, wound, at } of the closest, over every body in reach. */
+  #hurt(at, reach) {
+    const { me, game: { remotes, local } } = this;
+    let best = null;
+    const look = (id, model, bleeding) => {
+      for (const hurt of [...model.wounds, ...model.cuts]) {
+        if (hurt.id === null || hurt.patched || hurt.blunt || !bleeding(hurt.id)) continue;
+        const where = model.woundAt(hurt, p), d = where.distanceTo(at);
+        if (d < reach) [best, reach] = [{ to: id, wound: hurt.id }, d];
+      }
+    };
+    look(me, local, (id) => this.game.bleeding.includes(id));
+    for (const [id, remote] of remotes) if (remote.pose && !remote.dead) look(id, remote.model, () => true);
+    return best;
+  }
+
+  /** Hold a band-aid to a wound. On desktop: click to treat whoever is in front of you, or else yourself. */
+  #bandage(i, w, click, view) {
+    const now = performance.now();
+    if (now < this.#next[i]) return;
+    let found = null;
+    if (!view) found = this.#hurt(this.items[w].p, AID_REACH);
+    else if (click) found = this.#hurt(from.set(0, 0, -1.2).applyQuaternion(view.q).add(view.p), 0.8) ?? this.#hurt(view.p, 2);
+    if (!found) return;
+    this.#next[i] = now + 400;
+    this.game.network.send({ t: 'patch', w, ...found });
+    this.game.pulse(i, 0.6, 120);
   }
 
   /** Let go: the weapon keeps the hand's speed. */
@@ -342,8 +400,10 @@ export class Weapons {
       if (!remote.pose || remote.dead || now < (was.swung.get(id) ?? 0)) continue;
       const body = rayBody(remote.model, item.p, dir, length, Math.min(0.05, (speed * dt) / 2));
       if (!body) continue;
+      // The blade sweeps a plane: along its length and the way it moves. That plane is the cut.
+      const plane = weapon.blunt ? undefined : lift.crossVectors(dir, move).lengthSq() > 1e-7 ? round(remote.model.toRest(body.part, body.entry, lift.normalize())) : undefined;
       was.swung.set(id, now + weapon.interval);
-      network.send({ t: 'hit', w, to: id, part: body.part, at: round(body.at), d: round(move.normalize()), n: 1 });
+      network.send({ t: 'hit', w, to: id, part: body.part, at: round(plane && weapon.severs ? body.entry : body.at), plane, d: round(from.copy(move).normalize()), n: 1 });
       this.game.pulse(i, 0.9, 70);
     }
   }

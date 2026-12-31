@@ -1,4 +1,4 @@
-import { COLORS, cleanName, cleanRoom } from '../../../shared/protocol.js';
+import { COLORS, cleanName } from '../../../shared/protocol.js';
 import { settings } from '../settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -9,12 +9,13 @@ export function statusText({ status, room, players }) {
     offline: 'Offline: you can still play solo',
     connecting: 'Connecting…',
     reconnecting: 'Connection lost, retrying…',
+    removed: 'Removed: the server saw impossible moves. Back in a minute',
     full: `Room ${settings.get().room} is full. Try another`,
     online: `Room ${room} · ${n} ${n === 1 ? 'player' : 'players'}`,
   }[status];
 }
 
-/** The page menu shown outside VR. actions: { play, enterVR } */
+/** The page menu shown outside VR. actions: { play, enterVR, stop, go } */
 export class Menu {
   constructor(actions) {
     const s = settings.get();
@@ -27,7 +28,7 @@ export class Menu {
     }));
     $('colors').addEventListener('change', (e) => settings.set({ color: Number(e.target.value) }));
     $('name').addEventListener('change', (e) => settings.set({ name: cleanName(e.target.value) }));
-    $('room').addEventListener('change', (e) => settings.set({ room: cleanRoom(e.target.value) }));
+    $('room').addEventListener('change', (e) => (actions.go(e.target.value), this.#fill()));
     $('volume').addEventListener('input', (e) => settings.set({ volume: Number(e.target.value) }));
     $('turn').addEventListener('change', (e) => settings.set({ turn: e.target.value }));
     $('haptics').addEventListener('change', (e) => settings.set({ haptics: e.target.checked }));
@@ -37,6 +38,7 @@ export class Menu {
     });
     $('play').addEventListener('click', actions.play);
     $('vr').addEventListener('click', actions.enterVR);
+    $('stop').addEventListener('click', actions.stop);
     settings.onChange(() => this.#fill());
     this.#fill();
   }
@@ -66,6 +68,10 @@ export class Menu {
   setStatus(network) {
     $('status').dataset.state = network.status;
     $('status').lastElementChild.textContent = statusText(network);
+  }
+
+  setMode(mode) {
+    $('stop').hidden = mode === 'free';
   }
 
   /** @param playing desktop play has the mouse */

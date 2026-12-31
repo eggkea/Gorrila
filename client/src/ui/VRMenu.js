@@ -4,7 +4,7 @@ import { randomName, settings } from '../settings.js';
 import { headingOf } from '../player/Player.js';
 import { statusText } from './Menu.js';
 
-const W = 1024, H = 704;
+const W = 1024, H = 804;
 const WIDTH = 0.72; // meters
 
 /** Panel inside VR. Lives in the rig, points with controller rays, clicks with triggers. */
@@ -14,8 +14,8 @@ export class VRMenu {
   #pressed = [false, false];
   #raycaster = new Raycaster();
 
-  /** actions: { respawn, exit } */
-  constructor(rig, network, actions) {
+  /** actions: { respawn, exit, stop }; round: the current game mode */
+  constructor(rig, network, round, actions) {
     this.network = network;
     const canvas = Object.assign(document.createElement('canvas'), { width: W, height: H });
     this.g = canvas.getContext('2d');
@@ -47,6 +47,7 @@ export class VRMenu {
       button(400, 484, 100, () => '+', () => this.#volume(0.1)),
       button(524, 484, 440, () => 'Respawn', () => (actions.respawn(), this.toggle(null))),
       button(60, 584, 440, () => 'Exit VR', actions.exit),
+      button(60, 684, 904, () => (round.state.mode === 'free' ? 'Change modes at the computer in the stump' : `Stop ${round.rules.name} and go back to free play`), () => (actions.stop(), this.toggle(null))),
       { ...button(524, 584, 440, () => 'Play', () => this.toggle(null)), primary: true },
     ];
     settings.onChange(() => this.draw());

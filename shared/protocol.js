@@ -1,3 +1,5 @@
+import { PRISON_Y } from './prison.js';
+
 // Wire format and limits shared by the client and the server.
 export const POSE_RATE = 20; // client -> server poses and server -> client snapshots per second
 export const MAX_PLAYERS = 10;
@@ -8,7 +10,8 @@ const POSITION_SCALE = 500; // 2 mm steps, +-65 m
 const ROTATION_SCALE = 32767;
 
 export const SPAWN = { x: 0, z: 0.4, radius: 1.2 }; // inside the stump
-export const BOUNDS = { radius: 47, minY: -6, maxY: 45 };
+export const BOUNDS = { forest: { radius: 47, minY: -7, maxY: 45 }, prison: { radius: 47, minY: PRISON_Y - 4, maxY: PRISON_Y + 32 } };
+export const inBounds = (zone, x, y, z, slack = 0) => Math.hypot(x, z) <= BOUNDS[zone].radius + slack && y >= BOUNDS[zone].minY - slack && y <= BOUNDS[zone].maxY;
 
 export const COLORS = [0xff5a3c, 0xffa62b, 0xffe14d, 0x6fdc5b, 0x2ec4b6, 0x3fa7ff, 0x7a6bff, 0xff6fb5, 0xf2f2f2, 0x6b4a34];
 
@@ -45,5 +48,8 @@ export const cleanName = (s) =>
   String(s ?? '').replace(/[^\p{L}\p{N} _.!-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16).trim() || 'Gorilla';
 
 export const cleanRoom = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || 'PUBLIC';
+
+export const ACCESSORIES = ['glasses', 'tophat']; // names in accessories.glb; a player wears a set of them, one bit each
+export const cleanWear = (n) => (Number.isInteger(n) ? n & (2 ** ACCESSORIES.length - 1) : 0);
 
 export const cleanColor = (c) => (Number.isInteger(c) && c >= 0 && c <= 0xffffff ? c : COLORS[0]);

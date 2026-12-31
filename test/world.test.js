@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Box3, Vector3 } from 'three';
+import { Box3, FrontSide, Ray, Vector3 } from 'three';
 import { buildWorld, groundHeight } from '../client/src/game/World.js';
 import { Hit } from '../client/src/game/Collision.js';
 import { BOUNDS, SPAWN } from '../shared/protocol.js';
+import { STANDS, WARDROBE } from '../shared/wardrobe.js';
 import { Sim } from './helpers.js';
 
 const t0 = performance.now();
@@ -11,9 +12,53 @@ const data = buildWorld();
 const world = data.collision;
 
 test('map stays inside its Quest 2 triangle budget', (t) => {
-  const tris = data.positions.length / 9;
-  t.diagnostic(`${tris} triangles, ${world.objects.length} objects, built in ${(performance.now() - t0).toFixed(0)} ms`);
-  assert.ok(tris < 60000);
+  const tris = data.prisonAt, prison = data.positions.length / 9 - tris;
+  t.diagnostic(`${tris} triangles in the forest, ${prison} in the prison, ${world.objects.length} objects, built in ${(performance.now() - t0).toFixed(0)} ms`);
+  assert.ok(tris < 60000 && prison < 30000);
+});
+
+test('military bases stand on the ground with their tables in reach', async () => {
+  const { BASES } = await import('../shared/weapons.js');
+  for (const { x, y, z, half } of BASES) {
+    for (let a = -half; a <= half; a += 0.5) for (let b = -half; b <= half; b += 0.5) {
+      const h = groundHeight(x + a, z + b);
+      assert.ok(h < y && h > y - 2.4, `ground ${h.toFixed(2)} under a pad at ${y}`);
+    }
+  }
+});
+
+test('the prison can be escaped: gate, drain, and every spawn is clear', async () => {
+  const { COP_SPAWNS, PRISONER_SPAWNS, PRISON_Y } = await import('../shared/prison.js');
+  const hit = new Hit(), at = (x, y, z) => new Vector3(x, PRISON_Y + y, z);
+  for (const [x, , z] of [...PRISONER_SPAWNS, ...COP_SPAWNS]) {
+    assert.ok(world.sphereCast(at(x, 1, z), 0, new Vector3(0, -1, 0), 2, hit) && Math.abs(hit.point.y - PRISON_Y) < 0.01, `no floor at ${x},${z}`);
+    assert.equal(world.contact(at(x, 0.84, z), 0.3, hit), 0, `blocked at ${x},${z}`);
+  }
+  // A body fits through: head sphere at crawling and walking height.
+  assert.ok(!world.sphereCast(at(0, 0.7, 16), 0.3, new Vector3(0, 0, 1), 6, hit), 'main gate');
+  assert.ok(!world.sphereCast(at(-18.9, 0.55, 13.5), 0.3, new Vector3(-1, 0, 0), 4, hit), 'drain');
+  assert.ok(world.sphereCast(at(8, 1, 10), 0.15, new Vector3(1, 0, 0), 14, hit), 'but walls are walls');
+});
+
+test('the wardrobe can be walked into, by gorillas and monsters, and has no holes', () => {
+  const { hole, floor, ceiling, half, front, back } = WARDROBE, hit = new Hit(), down = new Vector3(0, -1, 0);
+  let last = null;
+  for (let z = hole.from - 1; z < back - 0.5; z += 0.25) {
+    assert.ok(world.sphereCast(new Vector3(0, z < hole.to ? 2 : ceiling - 0.1, z), 0, down, 12, hit));
+    const { y } = hit.point;
+    assert.ok(last === null || Math.abs(y - last) < 0.2, `a step of ${(y - last).toFixed(2)} at ${z}`);
+    last = y;
+    for (const r of [0.15, 0.32]) assert.equal(world.contact(new Vector3(0, y + 0.49 * (r / 0.15) + 0.2, z), r, hit), 0, `no room at ${z}`);
+  }
+  assert.ok(Math.abs(last - floor) < 1e-6);
+  // From inside, every direction ends at something that belongs to the room.
+  const middle = new Vector3(1.2, (floor + ceiling) / 2, (front + back) / 2 + 1);
+  for (let i = 0; i < 600; i++) {
+    const y = 1 - (2 * i + 1) / 600, a = i * 2.39996, r = Math.sqrt(1 - y * y), to = new Vector3(Math.cos(a) * r, y, Math.sin(a) * r);
+    const { point } = world.bvh.raycastFirst(new Ray(middle, to), FrontSide) ?? assert.fail(`a hole toward ${to.toArray()}`);
+    assert.ok(Math.abs(point.x) < half + 0.01 && point.z < back + 0.01, `a gap toward ${point.toArray()}`);
+  }
+  for (const s of STANDS) assert.ok(world.sphereCast(new Vector3(s.x, s.top + 1, s.z), 0, down, 2, hit) && Math.abs(hit.point.y - s.top) < 0.01);
 });
 
 test('every solid faces outward (back faces do not collide)', () => {
@@ -59,8 +104,9 @@ for (const [index, [x, z]] of spots.entries()) {
     new Sim(world, start, pose).run(12, ({ loco: { head } }) => {
       far = Math.max(far, Math.hypot(head.x - x, head.z - z));
       const r = Math.hypot(head.x, head.z);
-      if (r > BOUNDS.radius) return;
-      assert.ok(head.y > groundHeight(head.x, head.z) - 0.1, `under the map at ${head.toArray()}`);
+      if (r > BOUNDS.forest.radius) return;
+      const { floor, hole, half, back } = WARDROBE, below = Math.abs(head.x) < half && head.z > hole.from - 0.2 && head.z < back;
+      assert.ok(head.y > (below ? floor + 0.1 : groundHeight(head.x, head.z) - 0.1), `under the map at ${head.toArray()}`);
       const depth = world.contact(head, 0.15, hit);
       assert.ok(depth < 0.06, `head ${depth.toFixed(3)} m deep in ${hit.object?.material} at ${head.toArray().map((n) => n.toFixed(2))}`);
     });
@@ -126,5 +172,6 @@ test('every weapon has a model', async () => {
   const { WEAPONS } = await import('../shared/weapons.js');
   const glb = readFileSync(new URL('../client/src/assets/weapons.glb', import.meta.url));
   const names = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12))).nodes.map((n) => n.name);
+  assert.equal(new Set(names).size, names.length);
   assert.deepEqual(WEAPONS.map((w) => w.mesh).filter((n) => !names.includes(n)), []);
 });

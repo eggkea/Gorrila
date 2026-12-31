@@ -27,6 +27,7 @@ export class PlayerBody {
   velocity = new Vector3();
   lastHead = new Vector3();
   grounded = false;
+  scale = 1; // monsters are the same body, bigger
 
   constructor(world) {
     this.world = world;
@@ -54,10 +55,10 @@ export class PlayerBody {
         let touched = false;
         for (const sphere of SPHERES) {
           center.copy(this.lastHead).addScaledVector(delta, s / steps).add(push);
-          center.x += bx * sphere.back;
-          center.y += sphere.y;
-          center.z += bz * sphere.back;
-          const depth = this.world.contact(center, sphere.r, hit);
+          center.x += bx * sphere.back * this.scale;
+          center.y += sphere.y * this.scale;
+          center.z += bz * sphere.back * this.scale;
+          const depth = this.world.contact(center, sphere.r * this.scale, hit);
           if (depth <= 0) continue;
           touched = true;
           push.addScaledVector(hit.normal, depth + 1e-4);

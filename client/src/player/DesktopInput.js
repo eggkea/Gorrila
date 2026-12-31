@@ -23,7 +23,10 @@ const wish = new Vector3();
 export class DesktopInput {
   pitch = 0;
   yawDelta = 0;
-  weapon = null; // kind of the weapon in the right hand, set by the game
+  weapon = null; // kind of the weapon in the right hand (or 'prey' for a monster), set by the game
+  scoped = false; // that weapon has a scope: the right button looks through it
+  zoom = 1; // turns the mouse slower
+  long = 1; // reach of a monster's hand
   #grabbing = 0;
   #swing = -1;
   #keys = new Set();
@@ -50,8 +53,8 @@ export class DesktopInput {
     addEventListener('keyup', (ev) => this.#keys.delete(ev.code));
     addEventListener('mousemove', (ev) => {
       if (!this.locked) return;
-      this.yawDelta -= ev.movementX * 0.0024;
-      this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch - ev.movementY * 0.0024));
+      this.yawDelta -= (ev.movementX * 0.0024) / this.zoom;
+      this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch - (ev.movementY * 0.0024) / this.zoom));
     });
     const button = (down) => (ev) => {
       if (down && this.locked && ev.button === 0 && !this.weapon && onClick()) return;
@@ -60,6 +63,10 @@ export class DesktopInput {
     addEventListener('mousedown', button(true));
     addEventListener('mouseup', button(false));
     element.addEventListener('contextmenu', (ev) => ev.preventDefault());
+  }
+
+  get aiming() {
+    return this.scoped && this.#buttons[1];
   }
 
   get locked() {
@@ -93,7 +100,7 @@ export class DesktopInput {
 
     // With a weapon the left button uses it and the right button stretches the free arm.
     const { weapon } = this, using = Boolean(weapon) && this.#buttons[0];
-    const stretched = weapon ? [this.#buttons[1], false] : this.#buttons;
+    const stretched = weapon ? [this.#buttons[1] && !this.scoped, false] : this.#buttons;
     if (this.#grabbing > 0) this.#grabbing = weapon ? 0 : Math.max(0, this.#grabbing - dt);
     else if (this.#grabbing < 0 && !weapon) this.#grabbing = 0;
     if (using && weapon === 'melee' && this.#swing < 0) this.#swing = 0;
@@ -109,6 +116,9 @@ export class DesktopInput {
         speed = 45;
       } else if (side && using) {
         goal.set(0.2, -0.2, -0.5).applyEuler(e.set(this.pitch, 0, 0));
+        speed = 30;
+      } else if (!side && using && weapon === 'prey') {
+        goal.set(0.05, -0.2, -0.5).applyEuler(e.set(this.pitch, 0, 0)); // over to what the right hand holds
         speed = 30;
       } else if (stretched[side]) {
         // Hold a mouse button to stretch that arm toward the crosshair; look around to pull or push with it.
@@ -134,9 +144,9 @@ export class DesktopInput {
       if (side && weapon) hand.q.setFromEuler(e.set(this.pitch + lean, 0, 0));
       else hand.q.setFromEuler(e.set(stretched[side] ? this.pitch : 0, 0, 0)).multiply(FLAT[side]);
       hand.active = true;
-      hand.reach = DESKTOP_REACH;
+      hand.reach = DESKTOP_REACH * this.long;
       hand.trigger = Boolean(side && using);
-      hand.grab = Boolean(side && (this.#grabbing > 0 || (weapon && this.#grabbing === 0)));
+      hand.grab = Boolean(side ? this.#grabbing > 0 || (weapon && this.#grabbing === 0) : using && weapon === 'prey');
     });
   }
 

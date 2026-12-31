@@ -28,6 +28,7 @@ export class VRInput {
     tracked.hands.forEach((hand, side) => {
       const source = seen[side];
       const pose = source && frame.getPose(source.gripSpace, space);
+      hand.reach = undefined; // only desktop hands reach further than they are
       hand.active = Boolean(source && (pose || hand.active)); // hold the last pose through brief tracking loss
       if (pose) copyPose(pose.transform, hand);
       const ray = source && frame.getPose(source.targetRaySpace, space);

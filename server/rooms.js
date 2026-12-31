@@ -1,5 +1,6 @@
 import { MAX_PLAYERS, SNAPSHOT_ENTRY, SNAPSHOT_HEADER, cleanRoom } from '../shared/protocol.js';
 import { Combat } from './combat.js';
+import { Round } from './modes.js';
 import { Player } from './players.js';
 
 const MAX_ROOMS = 200;
@@ -7,19 +8,32 @@ const MAX_BUFFERED = 64 * 1024; // skip snapshots for sockets that cannot keep u
 
 export class Rooms {
   rooms = new Map();
+  #alone = 0;
+
+  /** @param referee checks moves and shots against the map; without one, only against each other */
+  constructor(referee = null) {
+    this.referee = referee;
+  }
+
+  /** A room of one's own that no code leads to. */
+  isolate(socket, profile) {
+    const room = new Room('BANNED', this.referee, `-${++this.#alone}`);
+    this.rooms.set(room.key, room);
+    return { room, player: room.add(socket, profile) };
+  }
 
   /** Join `name`, overflowing PUBLIC to PUBLIC2, PUBLIC3, ... when full. Returns null if a private room is full. */
   join(name, socket, profile) {
     const base = cleanRoom(name);
     let key = base;
-    for (let n = 2; this.rooms.get(key)?.players.size >= MAX_PLAYERS; n++) {
+    for (let n = 2; this.rooms.get(key)?.humans >= MAX_PLAYERS; n++) {
       if (base !== 'PUBLIC') return null;
       key = base + n;
     }
     let room = this.rooms.get(key);
     if (!room) {
       if (this.rooms.size >= MAX_ROOMS) return null;
-      room = new Room(key);
+      room = new Room(key, this.referee);
       this.rooms.set(key, room);
     }
     return { room, player: room.add(socket, profile) };
@@ -27,19 +41,20 @@ export class Rooms {
 
   leave(room, player) {
     room.remove(player);
-    if (room.players.size === 0) this.rooms.delete(room.name);
+    if (room.humans === 0) this.rooms.delete(room.key);
   }
 
   tick(now) {
     for (const room of this.rooms.values()) {
       room.combat.tick(now);
+      room.round.tick(now);
       room.sendSnapshot(now);
     }
   }
 
   get playerCount() {
     let n = 0;
-    for (const r of this.rooms.values()) n += r.players.size;
+    for (const r of this.rooms.values()) n += r.humans;
     return n;
   }
 }
@@ -47,18 +62,41 @@ export class Rooms {
 class Room {
   players = new Map();
   combat = new Combat(this);
+  round = new Round(this);
 
-  constructor(name) {
+  constructor(name, referee, key = name) {
     this.name = name;
+    this.referee = referee;
+    this.key = key;
+  }
+
+  get humans() {
+    let n = 0;
+    for (const p of this.players.values()) if (!p.npc) n++;
+    return n;
+  }
+
+  get #freeId() {
+    let id = 0;
+    while (this.players.has(id)) id++;
+    return id;
+  }
+
+  /** A player without a person behind it. */
+  addNpc(name, role) {
+    const npc = new Player(this.#freeId, { readyState: 0 }, { name });
+    Object.assign(npc, { npc: true, role });
+    this.broadcast({ t: 'join', player: npc.info });
+    this.players.set(npc.id, npc);
+    return npc;
   }
 
   add(socket, profile) {
-    let id = 0;
-    while (this.players.has(id)) id++;
-    const player = new Player(id, socket, profile);
-    send(socket, { t: 'welcome', id, room: this.name, players: [...this.players.values()].map((p) => p.info), weapons: this.combat.state });
+    const id = this.#freeId, player = new Player(id, socket, profile);
+    send(socket, { t: 'welcome', id, room: this.name, players: [...this.players.values()].map((p) => p.info), weapons: this.combat.state, round: this.round.state() });
     this.broadcast({ t: 'join', player: player.info });
     this.players.set(id, player);
+    this.round.onJoin(player, performance.now());
     return player;
   }
 
@@ -66,6 +104,7 @@ class Room {
     this.combat.release(player);
     this.players.delete(player.id);
     this.broadcast({ t: 'leave', id: player.id });
+    if (!player.npc) this.round.onLeave(player, performance.now());
   }
 
   broadcast(message, except) {

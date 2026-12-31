@@ -10,3 +10,5 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "24"
+      - key: ADMIN_CODE # set by hand in the dashboard, never here
+        sync: false
