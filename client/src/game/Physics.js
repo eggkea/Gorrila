@@ -28,6 +28,7 @@ export class PlayerBody {
   lastHead = new Vector3();
   grounded = false;
   scale = 1; // monsters are the same body, bigger
+  fly = null; // velocity that replaces gravity and momentum
 
   constructor(world) {
     this.world = world;
@@ -41,7 +42,8 @@ export class PlayerBody {
   /** One fixed step from the tracked world head position. Returns how far the rig must move (reused vector). */
   step(dt, head, headYaw) {
     const v = this.velocity;
-    v.y = Math.max(-MAX_FALL, v.y - GRAVITY * dt);
+    if (this.fly) v.copy(this.fly);
+    else v.y = Math.max(-MAX_FALL, v.y - GRAVITY * dt);
 
     // Sweep from where the body last was, so hand-driven and real-world head movement is covered too.
     delta.copy(head).addScaledVector(v, dt).sub(this.lastHead);

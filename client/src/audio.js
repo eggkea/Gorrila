@@ -92,6 +92,29 @@ export class Sound {
     this.#tone(150, 38, 0.8 + 0.5 * power, 0.04 + 0.05 * power, out);
   }
 
+  /** Acid leaving the blaster. */
+  spit(at) {
+    if (!this.#ctx || this.#ctx.state !== 'running') return;
+    const source = this.#ctx.createBufferSource(), out = this.#panner(at, 3);
+    source.buffer = this.noise;
+    const filter = this.#filter('bandpass', 900, 2.5);
+    filter.frequency.exponentialRampToValueAtTime(3200, this.#ctx.currentTime + 0.09);
+    source.connect(filter).connect(this.#envelope(0.9, 0.035)).connect(out);
+    source.start(0, Math.random(), 0.3);
+    this.#tone(260, 620, 0.35, 0.025, out);
+  }
+
+  /** Something dissolving. */
+  sizzle(at) {
+    if (!this.#ctx || this.#ctx.state !== 'running') return;
+    const source = this.#ctx.createBufferSource();
+    source.buffer = this.noise;
+    const filter = this.#filter('highpass', 5200, 0.8);
+    filter.frequency.exponentialRampToValueAtTime(1500, this.#ctx.currentTime + 3);
+    source.connect(filter).connect(this.#envelope(0.5, 0.9)).connect(this.#panner(at, 3));
+    source.start(0, 0, 3.8);
+  }
+
   /** Something going into a body. */
   flesh(at, blunt) {
     if (!this.#ctx || this.#ctx.state !== 'running') return;

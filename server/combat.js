@@ -1,4 +1,4 @@
-import { PART, AID_REACH, CLOT_MS, GRAB_REACH, HEAD_SEVER_DAMAGE, MAX_HP, MAX_WOUNDS, PART_DAMAGE, RESPAWN_MS, SAFE_MS, SEVER_DAMAGE, STUMP_BLEED, WEAPONS, WEAPON_RETURN_MS, WOUND_BLEED, homeOf } from '../shared/weapons.js';
+import { PART, AID_REACH, BURN, BURN_MS, CLOT_MS, GRAB_REACH, HEAD_SEVER_DAMAGE, MAX_HP, MAX_WOUNDS, PART_DAMAGE, RESPAWN_MS, SAFE_MS, SEVER_DAMAGE, STUMP_BLEED, WEAPONS, WEAPON_RETURN_MS, WOUND_BLEED, homeOf } from '../shared/weapons.js';
 import { comesOff, makeCut, straightCut } from '../shared/cuts.js';
 import { inBounds } from '../shared/protocol.js';
 import { send } from './rooms.js';
@@ -13,7 +13,7 @@ const armOf = (part) => (part === PART.armL ? 0 : part === PART.armR ? 1 : -1);
 
 export const freshBody = (now, hp = MAX_HP) => ({
   hp, max: hp, dead: false, shot: null, respawnAt: 0, safeUntil: now + SAFE_MS, armDamage: [0, 0], cuts: [0, 0], wounds: [], nextWound: 0,
-  attacker: null, shots: 0, nextShot: 0, nextSwing: new Map(), held: null, thrown: null,
+  attacker: null, burnsUntil: 0, shots: 0, nextShot: 0, nextSwing: new Map(), held: null, thrown: null,
 });
 
 /** Weapons, health and death for one room. Clients report what they did; this decides what it was worth. */
@@ -64,13 +64,15 @@ export class Combat {
   }
 
   give(player, index, hand, aim) {
-    Object.assign(this.weapons[index], { holder: player.id, hand, aim, rest: null, issued: -1 });
+    const issued = WEAPONS[index].acid ? player.id : -1;
+    Object.assign(this.weapons[index], { holder: player.id, hand, aim, rest: null, issued });
     this.room.broadcast({ t: 'grab', w: index, id: player.id, hand, aim });
   }
 
   /** The thrower works out where the weapon lands, so everyone sees it come to rest in the same place. */
   #drop(player, msg, now) {
     const w = this.#held(player, msg.w);
+    if (w && WEAPONS[msg.w].acid) return this.#stow(msg.w);
     const from = vector(msg.from, 100), v = vector(msg.v, 40), p = vector(msg.p, 100);
     if (!w || !from || !v || !p || !player.lastHead) return;
     const hand = player.lastHands[w.hand];
@@ -88,6 +90,13 @@ export class Combat {
   #sendHome(index) {
     Object.assign(this.weapons[index], { holder: -1, rest: null, issued: -1 });
     this.room.broadcast({ t: 'home', w: index });
+  }
+
+  /** Out of the hand. An acid blaster stays its owner's, who can draw it again. */
+  #stow(index) {
+    const { issued } = this.weapons[index];
+    this.#sendHome(index);
+    if (WEAPONS[index].acid) this.weapons[index].issued = issued;
   }
 
   #fire(player, msg, now) {
@@ -132,7 +141,10 @@ export class Combat {
    * w is null for hits without a weapon (falls, claws).
    */
   damage(target, { by = null, weapon = null, part, amount, at, dir, blunt = false, count = 1, plane = null, severs = false, rough = 0 }, now) {
-    const victim = target.body, arm = armOf(part), monster = target.role === 'monster';
+    const victim = target.body, arm = armOf(part), monster = target.role === 'monster', acid = Boolean(WEAPONS[weapon]?.acid);
+    if (target.powers.god) return;
+    if (by?.powers.might) amount = 1e6;
+    if (acid) victim.burnsUntil = now + BURN_MS;
     if (monster && part === PART.head) amount *= 0.6;
     victim.hp = Math.max(0, victim.hp - amount);
     if (by) victim.attacker = by.id;
@@ -144,13 +156,13 @@ export class Combat {
         if (severs || victim.armDamage[arm] >= SEVER_DAMAGE) {
           victim.cuts[arm] = cut = slice();
           victim.wounds = victim.wounds.filter((w) => !comesOff(cut, w.at));
-          for (const [i, w] of this.weapons.entries()) if (w.holder === target.id && w.hand === arm) this.#sendHome(i);
+          for (const [i, w] of this.weapons.entries()) if (w.holder === target.id && w.hand === arm) this.#stow(i);
         }
       }
       if (victim.hp <= 0 && ((part === PART.head && amount >= HEAD_SEVER_DAMAGE && !blunt) || (part === PART.torso && severs))) cut = slice();
     }
     let wound = null;
-    if (!cut && !monster && victim.hp > 0) {
+    if (!cut && !monster && !acid && victim.hp > 0) {
       wound = victim.nextWound++;
       if (!blunt) victim.wounds.push({ id: wound, at, rate: WOUND_BLEED, until: now + CLOT_MS });
       if (victim.wounds.length > MAX_WOUNDS) victim.wounds.shift();
@@ -181,13 +193,22 @@ export class Combat {
     body.respawnAt = now + RESPAWN_MS;
     const killer = this.room.players.get(body.attacker);
     if (killer && killer !== target) killer.kills++;
-    this.room.broadcast({ t: 'die', id: target.id, by: killer?.id ?? null, kills: killer?.kills ?? 0, d: dir, part });
+    this.room.broadcast({ t: 'die', id: target.id, by: killer?.id ?? null, kills: killer?.kills ?? 0, d: dir, part, melt: now < body.burnsUntil });
     this.room.round.onDeath(target, now);
   }
 
   /** Put back whatever a leaving or respawning player still holds. */
   release(player) {
     for (const [i, w] of this.weapons.entries()) if (w.holder === player.id || w.issued === player.id) this.#sendHome(i);
+  }
+
+  /** Nothing hurts this player any more, and nothing still does. */
+  protect({ id, body, powers }) {
+    if (!powers.god || body.dead) return;
+    body.hp = body.max;
+    body.burnsUntil = 0;
+    for (const { id: wound } of body.wounds.splice(0)) this.room.broadcast({ t: 'patch', to: id, wound, hp: body.hp });
+    send(this.room.players.get(id).socket, { t: 'hp', hp: body.hp, bleeding: [] });
   }
 
   tick(now) {
@@ -197,9 +218,9 @@ export class Combat {
       const { body } = p;
       if (body.dead) {
         if (now >= body.respawnAt) this.room.round.spawn(p, now);
-      } else if (bleed && body.wounds.length) {
+      } else if (bleed && (body.wounds.length || now < body.burnsUntil)) {
         body.wounds = body.wounds.filter((w) => w.until > now);
-        const rate = body.wounds.reduce((sum, w) => sum + w.rate, 0);
+        const rate = body.wounds.reduce((sum, w) => sum + w.rate, now < body.burnsUntil ? BURN : 0);
         body.hp = Math.max(0, body.hp - (rate * BLEED_TICK) / 1000);
         send(p.socket, { t: 'hp', hp: Math.ceil(body.hp), bleeding: body.wounds.map((w) => w.id) });
         if (body.hp <= 0) this.#kill(p, [0, -1, 0], PART.torso, now);

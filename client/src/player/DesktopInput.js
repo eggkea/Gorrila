@@ -27,6 +27,8 @@ export class DesktopInput {
   scoped = false; // that weapon has a scope: the right button looks through it
   zoom = 1; // turns the mouse slower
   long = 1; // reach of a monster's hand
+  flying = false; // the keys steer in the air instead of moving the arms
+  wish = new Vector3(); // where the keys want to go, relative to the view
   #grabbing = 0;
   #swing = -1;
   #keys = new Set();
@@ -90,8 +92,10 @@ export class DesktopInput {
     tracked.head.q.setFromEuler(e.set(this.pitch, 0, 0));
 
     wish.set(key('KeyD') - key('KeyA'), 0, key('KeyS') - key('KeyW'));
-    const moving = wish.lengthSq() > 0;
-    if (moving) wish.normalize();
+    if (wish.lengthSq() > 0) wish.normalize();
+    this.wish.copy(wish).setY(key('Space') - key('KeyC'));
+    const moving = !this.flying && wish.lengthSq() > 0;
+    if (this.flying) this.#slam = -1;
     this.#phase = moving ? (this.#phase + dt / STRIDE_TIME) % 1 : 0;
     if (this.#slam >= 0) {
       this.#slam += dt;

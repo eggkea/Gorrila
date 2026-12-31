@@ -27,6 +27,8 @@ const FRAGMENT = `
   uniform vec3 uSolidSize;
   varying vec3 vCamera; // camera, in this point's resting space
   varying vec2 vDepth;
+  uniform float uMelt; // 0 to 1: how far the body has run down
+  uniform float uAcid; // 0 to 1: how much of the skin is eaten away
   float seen; // where on the line from the camera (0) to this fragment (1) the solid begins
   float gleam;
 
@@ -209,7 +211,28 @@ const BODY = `
       gleam = max(gleam, wet);
     }
   }
-  if (covered) diffuseColor.rgb = bandage(strip.x, strip.y, vRest);`;
+  if (covered) diffuseColor.rgb = bandage(strip.x, strip.y, vRest);
+  if (uAcid > 0.0) {
+    // Acid eats holes that grow together; what lies under them shows, and the edges glow.
+    float eaten = uAcid * 1.2 - 0.6 * noise(vRest * 38.0) - 0.4 * noise(vRest * 85.0 + 5.0), rim = 1.0 - smoothstep(0.0, 0.09, abs(eaten));
+    if (eaten > 0.0 && !open) diffuseColor.rgb = mix(flesh(vRest + normalize(look) * 0.03 * min(1.0, eaten * 4.0)), vec3(0.16, 0.5, 0.02), 0.35);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.62, 0.02), max(0.25 * uAcid, 0.85 * uMelt));
+    totalEmissiveRadiance += vec3(0.16, 0.6, 0.02) * max(rim * 0.7, 0.25 * uMelt);
+    gleam = 1.0;
+  }`;
+
+const MELT = `
+  #include <skinning_vertex>
+  if (uMelt > 0.0) {
+    // Runs down to the floor and spreads there, some places sooner than others. Bones hold world matrices, so this is world space.
+    float late = 0.5 + 0.5 * sin(position.x * 34.0 + position.z * 27.0) * sin(position.y * 31.0 + position.z * 13.0);
+    float sag = smoothstep(0.0, 1.0, clamp(uMelt * 1.6 - 0.6 * late, 0.0, 1.0));
+    transformed.y = uPuddle.y + mix(max(0.0, transformed.y - uPuddle.y), 0.012 + 0.02 * late, sag);
+    transformed.xz += (transformed.xz - uPuddle.xz) * sag * 0.6;
+    #ifndef FLAT_SHADED
+      vNormal = normalize(mix(vNormal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), sag * 0.85));
+    #endif
+  }`;
 
 // Smooth random values that repeat every 32 units.
 const noise = new Data3DTexture(Uint8Array.from({ length: 32 ** 3 }, () => Math.random() * 256), 32, 32, 32);
@@ -218,8 +241,9 @@ Object.assign(noise, { format: RedFormat, minFilter: LinearFilter, magFilter: Li
 /**
  * Give a Phong material wounds and cuts, or with `whole` only what an undamaged body needs, which is far cheaper.
  * Skeleton and model must sit at the origin (bones hold world matrices).
+ * shine: how much an unhurt body reflects.
  */
-export function damageable(material, uniforms, { monster, whole }) {
+export function damageable(material, uniforms, { monster, whole, shine = 0.12 }) {
   if (monster) material.defines = { MONSTER: 1 };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms, { uNoise: { value: noise } });
@@ -228,11 +252,11 @@ export function damageable(material, uniforms, { monster, whole }) {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\nuniform float uHide;\nvarying vec3 vRest;')
         .replace('#include <map_fragment>', `#include <map_fragment>\n${HIDE}`)
-        .replace('#include <specularmap_fragment>', 'float specularStrength = 0.12;');
+        .replace('#include <specularmap_fragment>', `float specularStrength = ${shine.toFixed(2)};`);
       return;
     }
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${PARS}\nvarying vec3 vCamera;\nvarying vec2 vDepth;`)
+      .replace('#include <common>', `#include <common>\n${PARS}\nuniform float uMelt;\nuniform vec3 uPuddle;\nvarying vec3 vCamera;\nvarying vec2 vDepth;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vRest = position;
         for (int i = 0; i < ${MAX_WOUNDS}; i++) {
@@ -240,12 +264,13 @@ export function damageable(material, uniforms, { monster, whole }) {
           float r = abs(uWound[i].w), near = 1.0 - min(1.0, distance(position, uWound[i].xyz) / (r * 2.4));
           transformed -= normal * r * (uWound[i].w < 0.0 ? 0.6 : 0.3) * near * near;
         }`)
+      .replace('#include <skinning_vertex>', MELT)
       .replace('#include <project_vertex>', `#include <project_vertex>
         vCamera = (inverse(skinMatrix) * vec4(cameraPosition, 1.0)).xyz;
         vDepth = vec2(projectionMatrix[2][2], projectionMatrix[3][2]);`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${PARS}\n${FRAGMENT}`)
-      .replace('#include <map_fragment>', `#include <map_fragment>\n${HIDE}\n${BODY}`)
+      .replace('#include <map_fragment>', `#include <map_fragment>\n${HIDE}\n${BODY.replace('gleam = 0.12;', `gleam = ${shine.toFixed(2)};`)}`)
       .replace('#include <specularmap_fragment>', 'float specularStrength = gleam;')
       .replace('#include <normal_fragment_maps>', `
         vec3 surface = -vViewPosition * seen, slope = cross(dFdx(surface), dFdy(surface));
@@ -253,6 +278,6 @@ export function damageable(material, uniforms, { monster, whole }) {
         gl_FragDepth = gl_FragCoord.z;
         if (seen < 1.0) { float z = surface.z; gl_FragDepth = clamp(0.5 - 0.5 * (vDepth.x * z + vDepth.y) / z, 0.0, 1.0); }`);
   };
-  material.customProgramCacheKey = () => `body${Boolean(monster)}${Boolean(whole)}`;
+  material.customProgramCacheKey = () => `body${Boolean(monster)}${Boolean(whole)}${shine}`;
   return material;
 }

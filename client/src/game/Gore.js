@@ -10,6 +10,8 @@ const BODY_LIFE = 25; // seconds
 const BLEED_TIME = 9;
 const BLOOD = [0x5e0205, 0x430103, 0x740307], MEAT = [0x6d1311, 0x7d1c18, 0x8f3a2c], FAT = 0xc99a5c, BONE = 0xd8c7a0, GUT = 0xb8685a, SOOT = 0x15110e;
 const CHUNK_LIFE = 40;
+const GREEN = [0x4fd10a, 0x7dff1e, 0x35a008], EATEN = 0.6, HEALING = 0.07; // acid: its colors, how far it eats the living, and per second how fast that closes
+const MELT_AFTER = 0.5, MELT_TIME = 4.5; // seconds
 const FACE_Z = new Vector3(0, 0, 1), UNIT = new Vector3(1, 1, 1);
 
 const hit = new Hit();
@@ -27,6 +29,7 @@ export class Gore {
   drops = Array.from({ length: DROPS }, () => ({ at: new Vector3(), v: new Vector3(), size: 0, life: 0 }));
   splats = Array.from({ length: SPLATS }, () => ({ at: new Vector3(), turn: new Quaternion(), size: 0, goal: 0 }));
   bodies = []; // { doll, model, bleeds: [{ bone, at, out, left }] }
+  burning = new Set(); // living models with acid on them
   wounded = new Map(); // living models that lost an arm -> bleeds
   #drop = 0;
   #splat = 0;
@@ -59,7 +62,7 @@ export class Gore {
   }
 
   /** Throw `count` drops from a point, mostly along `dir`. */
-  spray(at, dir, count, speed, { size = 0.007, spread = 0.5, meat = 0 } = {}) {
+  spray(at, dir, count, speed, { size = 0.007, spread = 0.5, meat = 0, tints = BLOOD } = {}) {
     this.scatter(at, dir, meat, speed * 0.8);
     for (let i = 0; i < count; i++) {
       const drop = this.drops[this.#drop];
@@ -70,7 +73,8 @@ export class Gore {
       drop.v.z += rand(-1, 1) * speed * spread;
       drop.size = size * rand(0.5, 1.4);
       drop.life = 3;
-      this.dropMesh.setColorAt(this.#drop, color.set(BLOOD[i % 3]));
+      drop.tint = tints[(this.#drop + i) % 3];
+      this.dropMesh.setColorAt(this.#drop, color.set(drop.tint));
       this.#drop = (this.#drop + 1) % DROPS;
     }
     this.dropMesh.instanceColor.needsUpdate = true;
@@ -110,10 +114,20 @@ export class Gore {
     this.mark(at, normal, 0.05, { tint: SOOT });
   }
 
+  /** A burst from the acid blaster. */
+  spit(from, dir) {
+    this.spray(from, dir, 8, 20, { size: 0.03, spread: 0.03, tints: GREEN });
+  }
+
   /** Apply a server-confirmed hit to a posed model. */
   hit(model, msg) {
     const weapon = WEAPONS[msg.w] ?? { damage: 45, kind: 'melee' }, power = weapon.damage * msg.n, big = model.asset.monster ? 1.9 : 1;
     const rest = new Vector3(...msg.at), dir = new Vector3(...msg.d), at = model.toWorld(msg.part, rest);
+    if (weapon.acid) {
+      model.dissolve(Math.min(EATEN, model.acid + 0.07 / big));
+      this.burning.add(model);
+      return this.spray(at, u.copy(dir).negate().clone(), 5, 1.8, { size: 0.011, tints: GREEN });
+    }
     if (msg.wound !== null || model.asset.monster) {
       if (!msg.cut) this.#open(model, msg, rest, dir, weapon, big);
     }
@@ -140,13 +154,13 @@ export class Gore {
   }
 
   /** Take a piece off a living or dying model. The piece lives here from now on. */
-  sever(model, cut, dir, velocity, wound = null) {
+  sever(model, cut, dir, velocity, wound = null, melt = false) {
     const piece = model.copy(cut);
     model.cut(cut, { id: wound });
     const kick = dir.clone().multiplyScalar(cut.part === PART.torso ? 1.2 : 2.6);
     kick.y += 1.6;
     const stump = stumpOf(cut), center = model.toWorld(cut.part, stump.at);
-    this.#body(piece, { velocity, kick, kicked: cut.part }, [{ ...stump, out: stump.out.clone().negate(), left: 4 }]);
+    this.#body(piece, { velocity, kick, kicked: cut.part }, melt ? [] : [{ ...stump, out: stump.out.clone().negate(), left: 4 }], { melt });
     if (cut.part !== PART.torso) this.wounded.set(model, [...(this.wounded.get(model) ?? []), { ...stump, id: wound, left: BLEED_TIME }]);
     this.spray(center, dir, 40, 2.8, { meat: cut.rough ? 9 : 4, size: 0.009 });
     if (cut.rough) this.scatter(center, dir, 4, 2.2, { size: 0.01, tints: [BONE], long: 1.8 });
@@ -156,11 +170,19 @@ export class Gore {
   }
 
   /** The model's body goes limp where it is. The model itself is free to be healed and respawned. */
-  die(model, { dir, part, velocity }) {
+  die(model, { dir, part, velocity, melt }) {
     const bleeds = this.wounded.get(model) ?? [];
     this.wounded.delete(model);
     const corpse = model.copy();
-    this.#body(corpse, { velocity, kick: dir.clone().multiplyScalar(3.2), kicked: part }, bleeds, true);
+    this.#body(corpse, { velocity, kick: dir.clone().multiplyScalar(3.2), kicked: part }, melt ? [] : bleeds, { pool: !melt, melt });
+  }
+
+  /** The same person in another body. */
+  replace(model, fresh) {
+    fresh.inherit(model);
+    if (this.burning.delete(model)) this.burning.add(fresh);
+    if (this.wounded.has(model)) this.wounded.set(fresh, this.wounded.get(model));
+    this.wounded.delete(model);
   }
 
   /** A bandaged stump stops spurting. */
@@ -170,14 +192,31 @@ export class Gore {
     if (bleeds) this.wounded.set(model, bleeds.filter((b) => b.id !== id));
   }
 
-  #body(model, options, bleeds, pool = false) {
-    this.bodies.push({ doll: new Ragdoll(this.world, model, options), model, bleeds, pool });
+  #body(model, options, bleeds, { pool = false, melt = false }) {
+    this.bodies.push({ doll: new Ragdoll(this.world, model, options), model, bleeds, pool, melt, puddle: melt && new Vector3() });
     if (this.bodies.length > MAX_BODIES) this.bodies.shift().model.dispose();
   }
 
   /** Forget a model that is leaving or healed. */
   forget(model) {
     this.wounded.delete(model);
+    this.burning.delete(model);
+  }
+
+  /** Down into a green puddle, which stays a while after the body is gone. */
+  #melt(body) {
+    const { doll, model, puddle } = body, t = Math.min(1, Math.max(0, (doll.age - MELT_AFTER) / MELT_TIME));
+    const { center } = doll;
+    const floor = this.world.sphereCast(p.copy(center).setY(center.y + 0.1), 0, u.set(0, -1, 0), 4, hit);
+    if (floor) puddle.copy(hit.point);
+    else puddle.copy(center);
+    model.dissolve(Math.min(1, 0.45 + doll.age * 0.3), t, puddle);
+    if (t > 0.25 && !body.poured) {
+      body.poured = true;
+      if (floor) for (let i = 0; i < 3; i++) this.mark(p.copy(puddle).add(u.set(rand(-0.2, 0.2), 0, rand(-0.2, 0.2))), hit.normal, 0.2, { goal: rand(0.8, 1.2), tint: GREEN[i] });
+    }
+    if (t < 0.8 && Math.random() < 0.25) this.spray(p.copy(puddle).add(u.set(rand(-0.3, 0.3), 0.1, rand(-0.3, 0.3))), u.set(0, 1, 0).clone(), 1, 1.6, { size: 0.012, tints: GREEN }); // bubbles
+    return t === 1;
   }
 
   update(dt) {
@@ -189,8 +228,17 @@ export class Gore {
     const drip = this.#drip > 0.05;
     if (drip) this.#drip = 0;
     for (const [model, bleeds] of this.wounded) if (drip) this.#bleed(model, bleeds, 0.05);
-    for (const body of this.bodies) {
+    for (const model of this.burning) {
+      model.dissolve(Math.max(0, model.acid - HEALING * dt));
+      if (!model.acid) this.burning.delete(model);
+    }
+    for (const body of [...this.bodies]) {
       body.doll.update(dt);
+      if (body.melt && this.#melt(body)) {
+        this.bodies.splice(this.bodies.indexOf(body), 1);
+        body.model.dispose();
+        continue;
+      }
       if (drip) this.#bleed(body.model, body.bleeds, 0.05);
       if (body.pool && body.doll.still > 0.3) {
         body.pool = false;
@@ -222,7 +270,7 @@ export class Gore {
       const speed = d.v.length();
       if (this.world.sphereCast(d.at, 0, d.v, speed * dt, hit)) {
         d.life = 0;
-        this.mark(hit.point, hit.normal, d.size * rand(5, 12));
+        this.mark(hit.point, hit.normal, d.size * rand(5, 12), { tint: d.tint });
       } else d.at.addScaledVector(d.v, dt);
       // Fast drops are streaks.
       if (d.life > 0) m.compose(d.at, q.setFromUnitVectors(FACE_Z, u.copy(d.v).divideScalar(speed || 1)), scale.set(d.size, d.size, d.size * (1 + speed * 0.5)));

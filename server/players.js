@@ -1,6 +1,6 @@
 import { freshBody } from './combat.js';
 import { ROLE_COLORS } from '../shared/modes.js';
-import { POSE_BYTES, POSE_RATE, SPAWN, cleanColor, cleanName, cleanWear, inBounds, readPose } from '../shared/protocol.js';
+import { ACID, POSE_BYTES, POSE_RATE, SPAWN, cleanColor, cleanName, cleanWear, inBounds, readPose } from '../shared/protocol.js';
 
 const MAX_REACH = 1.7; // arm clamp 1.5 m plus slack
 const MAX_SPEED = 30; // m/s; terminal fall is 25
@@ -31,6 +31,7 @@ export class Player {
   kind = null; // which monster
   npc = false;
   place = { zone: 'forest', spawn: SPAWN, scale: 1 };
+  powers = { fly: false, god: false, might: false }; // only for whoever knows the code
   headYaw = 0;
   movedAt = 0; // when the server put this player somewhere; 0 once they got there
   // For the referee.
@@ -65,6 +66,10 @@ export class Player {
   /** Prisoners are orange and cops are blue, whatever they picked. */
   get color() {
     return ROLE_COLORS[this.role] ?? this.ownColor;
+  }
+
+  get acid() {
+    return this.role === null && Boolean(this.wear & ACID);
   }
 
   get info() {

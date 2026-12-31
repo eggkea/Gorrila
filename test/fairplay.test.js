@@ -191,6 +191,25 @@ test('the code opens the list, bans isolate, unbanning lets back in, nobody else
   assert.equal((await free.until('welcome')).room, 'HOME');
   boss.say({ t: 'act', id: 'close' });
 
+  // The powers, and calling the panel from anywhere: for whoever typed the code, also after changing rooms.
+  free.say({ t: 'panel' });
+  free.say({ t: 'act', id: 'fly' });
+  boss.messages.length = 0;
+  boss.say({ t: 'panel' });
+  const { tools } = await boss.until('panel', (m) => m.open);
+  assert.deepEqual(tools.map((b) => b.id), ['killall', 'fly', 'god', 'might', 'disarm', 'stop']);
+  boss.say({ t: 'act', id: 'constructor' });
+  boss.say({ t: 'act', id: 'fly' });
+  assert.deepEqual(await boss.until('powers'), { t: 'powers', fly: true, god: false, might: false });
+  assert.ok((await boss.until('panel', (m) => m.tools[1].on)).tools[1].on);
+  assert.ok(!free.messages.some((m) => m.t === 'panel' || m.t === 'powers'), 'nobody else gets an answer');
+  boss.ws.close();
+  await boss.closed;
+  const again = new Client(port, { room: 'ELSEWHERE', name: 'Boss', key: KEYS[0] });
+  await again.until('welcome');
+  again.say({ t: 'panel' });
+  assert.equal((await again.until('panel')).tools[1].on, false, 'powers end with the visit');
+
   // The code is not a room: joining it leads to the public one.
   const link = new Client(port, { room: CODE, name: 'Di', key: 'd'.repeat(20) });
   assert.deepEqual(await link.until('go'), { t: 'go', room: 'PUBLIC' });

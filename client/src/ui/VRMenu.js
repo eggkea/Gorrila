@@ -1,5 +1,5 @@
 import { BufferGeometry, CanvasTexture, CircleGeometry, Group, Line, LineBasicMaterial, Mesh, MeshBasicMaterial, PlaneGeometry, Raycaster, SRGBColorSpace, Vector3 } from 'three';
-import { COLORS } from '../../../shared/protocol.js';
+import { COLORS, SKINS, plainColor } from '../../../shared/protocol.js';
 import { randomName, settings } from '../settings.js';
 import { headingOf } from '../player/Player.js';
 import { statusText } from './Menu.js';
@@ -39,7 +39,7 @@ export class VRMenu {
 
     const button = (x, y, w, label, act, h = 84) => ({ x, y, w, h, label, act });
     this.items = [
-      ...COLORS.map((c, i) => ({ x: 60 + i * 92, y: 262, w: 76, h: 76, color: c, act: () => settings.set({ color: c }) })),
+      ...[...COLORS, ...SKINS].map((c, i) => ({ x: 60 + i * 76, y: 264, w: 70, h: 70, color: c, act: () => settings.set({ color: c }) })),
       button(644, 128, 320, () => 'New name', () => settings.set({ name: randomName() })),
       button(60, 384, 440, () => `Turning: ${settings.get().turn}`, () => settings.cycleTurn()),
       button(524, 384, 440, () => `Vibration: ${settings.get().haptics ? 'on' : 'off'}`, () => settings.set({ haptics: !settings.get().haptics })),
@@ -90,7 +90,13 @@ export class VRMenu {
       g.beginPath();
       if (item.color !== undefined) {
         g.arc(item.x + item.w / 2, item.y + item.h / 2, item.w / 2 - 6, 0, 7);
-        g.fillStyle = `#${item.color.toString(16).padStart(6, '0')}`;
+        g.fillStyle = `#${plainColor(item.color).toString(16).padStart(6, '0')}`;
+        if (SKINS.includes(item.color)) {
+          // Shiny: a highlight across it.
+          const shine = g.createLinearGradient(item.x, item.y, item.x + item.w, item.y + item.h);
+          [g.fillStyle, '#fff', g.fillStyle].forEach((c, i) => shine.addColorStop([0.25, 0.42, 0.6][i], c));
+          g.fillStyle = shine;
+        }
         g.fill();
         if (hot || item.color === s.color) {
           g.lineWidth = 6;

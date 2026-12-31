@@ -40,7 +40,8 @@ export async function loadWeapons() {
 export class Weapons {
   items = WEAPONS.map(() => ({ holder: null, hand: 0, aim: new Quaternion(), rest: null, fly: null, kick: 0, p: new Vector3(), q: new Quaternion() }));
   zone = 'forest';
-  issued = -1; // a weapon this player starts with
+  issued = -1; // a weapon this player starts with, or as an acid capuchin can always draw
+  #handed = false; // it has been in the hand
   #keep = [false, false]; // held without gripping until the player grips once
   mine = [-1, -1]; // weapon in each of the local player's hands
   #next = [0, 0];
@@ -53,16 +54,18 @@ export class Weapons {
   constructor(scene, world, { geometries, map }, game) {
     this.world = world.fork();
     this.game = game;
-    const count = (key) => geometries.reduce((n, g) => n + (key === 'index' ? g.index : g.attributes.position).count, 0);
+    const count = (key) => [...new Set(geometries)].reduce((n, g) => n + (key === 'index' ? g.index : g.attributes.position).count, 0);
     this.mesh = new BatchedMesh(WEAPONS.length, count('position'), count('index'), new MeshLambertMaterial({ map }));
     this.mesh.frustumCulled = false; // instances are culled one by one
+    const ids = new Map(); // band-aids and blasters look alike
     this.muzzles = geometries.map((g) => {
       g.computeBoundingBox();
       const at = g.attributes.position, out = new Vector3(0, 0, g.boundingBox.min.z);
       let n = 0;
       for (let i = 0; i < at.count; i++) if (at.getZ(i) < out.z + 0.02 && ++n) out.y += at.getY(i);
       out.y /= n;
-      this.mesh.addInstance(this.mesh.addGeometry(g));
+      if (!ids.has(g)) ids.set(g, this.mesh.addGeometry(g));
+      this.mesh.addInstance(ids.get(g));
       return out;
     });
     scene.add(this.mesh);
@@ -110,11 +113,17 @@ export class Weapons {
     item.aim.fromArray(aim);
     if (id === this.me) {
       this.mine[hand] = w;
+      if (w === this.issued) this.#handed = true;
       this.#was[hand].tip = null;
       this.#keep[hand] = !this.#was[hand].grab;
       this.game.pulse(hand, 0.5, 40);
     }
     this.game.sound.click(item.p);
+  }
+
+  onIssue(w) {
+    this.issued = w;
+    this.#handed = false;
   }
 
   onDrop({ w, from: start, v, p: end, yaw }) {
@@ -236,7 +245,7 @@ export class Weapons {
       was.grab = grab;
       return;
     }
-    if (i === 1 && this.issued >= 0 && !dead && w < 0) this.#take(i, this.issued, hand, network);
+    if (i === 1 && this.issued >= 0 && !this.#handed && !dead && w < 0) this.#take(i, this.issued, hand, network);
     if (w >= 0) {
       if (!grab && !this.#keep[i]) this.drop(i);
       else if (WEAPONS[w].kind === 'aid') this.#bandage(i, w, trigger && !was.trigger, view);
@@ -263,6 +272,7 @@ export class Weapons {
   #grab(i, at, hand, network) {
     const w = this.nearest(at.p, hand.reach ?? GRAB_REACH);
     if (w >= 0) this.#take(i, w, hand, network);
+    else if (WEAPONS[this.issued]?.acid && !this.mine.includes(this.issued)) this.#take(i, this.issued, hand, network);
   }
 
   #take(i, w, hand, network) {
@@ -359,6 +369,12 @@ export class Weapons {
 
   #shotEffects(w, origin, shots, flesh = false) {
     const item = this.items[w], muzzle = this.muzzles[w].clone().applyQuaternion(item.q).add(item.p);
+    if (WEAPONS[w].acid) {
+      ray.set(origin, shots[0]);
+      const far = this.world.bvh.raycastFirst(ray, FrontSide)?.distance ?? WEAPONS[w].range; // the stream leaves the muzzle and meets the aim out there
+      this.game.sound.spit(muzzle);
+      return this.game.gore.spit(muzzle, p.copy(origin).addScaledVector(shots[0], Math.max(1.5, Math.min(far, WEAPONS[w].range))).sub(muzzle).normalize().clone());
+    }
     this.game.sound.shot(muzzle, WEAPONS[w]);
     shots.forEach((shot, n) => {
       ray.set(origin, shot);

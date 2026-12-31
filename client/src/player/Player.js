@@ -30,6 +30,7 @@ export class Player {
   spawn = SPAWN; // { x, z, radius }
   zone = 'forest';
   scale = 1;
+  fly = null; // velocity of a player who flies; hands hold on to nothing then
   pose = newPose(); // world space, for rendering and the network
   #previous = newTracked();
   #lastTouch = [0, 0];
@@ -89,6 +90,7 @@ export class Player {
   /** Run `steps` fixed steps, spreading this frame's tracked motion evenly over them. */
   advance(steps) {
     const { loco, body, tracked } = this;
+    body.fly = this.fly;
     for (let s = 1; s <= steps; s++) {
       this.#place(s / steps);
       loco.hands.forEach((h, i) => before[i].copy(h.position));
@@ -112,7 +114,7 @@ export class Player {
     const toWorld = (out, from, to) => out.lerpVectors(from, to, t).multiplyScalar(this.scale).applyQuaternion(this.rotation).add(loco.rig);
     toWorld(loco.head, was.head.p, tracked.head.p);
     tracked.hands.forEach((hand, i) => {
-      loco.hands[i].active = hand.active && !this.lost[i];
+      loco.hands[i].active = hand.active && !this.lost[i] && !this.fly;
       toWorld(loco.hands[i].target, was.hands[i].p, hand.p);
     });
   }

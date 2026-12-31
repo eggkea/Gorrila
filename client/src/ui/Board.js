@@ -1,4 +1,4 @@
-import { CanvasTexture, CircleGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry, Raycaster, SRGBColorSpace } from 'three';
+import { CanvasTexture, CircleGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry, Raycaster, SRGBColorSpace, Vector3 } from 'three';
 import { headingOf } from '../player/Player.js';
 
 const AHEAD = 1.15; // meters
@@ -7,6 +7,7 @@ const AHEAD = 1.15; // meters
 export class Board {
   hover = -1;
   #pressed = [true, true];
+  #at = new Vector3();
   #raycaster = new Raycaster();
 
   constructor(scene, w, h, width) {
@@ -34,9 +35,16 @@ export class Board {
     this.group.visible = on;
   }
 
+  /** Go along with a head that moves. */
+  follow(p) {
+    this.group.position.add(p).sub(this.#at);
+    this.#at.copy(p);
+  }
+
   /** Stand in front of a head pose. */
   open({ p, q }) {
     const yaw = headingOf(q);
+    this.#at.copy(p);
     this.group.position.set(p.x - Math.sin(yaw) * AHEAD, p.y, p.z - Math.cos(yaw) * AHEAD);
     this.group.rotation.y = yaw;
     this.#pressed.fill(true);

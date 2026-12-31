@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import WebSocket from 'ws';
 import { createGameServer } from '../server/index.js';
 import { validPose } from '../server/players.js';
-import { POSE_BYTES, SPAWN, cleanName, cleanRoom, readPose, writePose } from '../shared/protocol.js';
+import { ACID, COLORS, CRYSTAL, GOLDEN, POSE_BYTES, SPAWN, bodyOf, cleanColor, cleanWear, cleanName, cleanRoom, readPose, writePose } from '../shared/protocol.js';
 
 const Q = { x: 0, y: 0, z: 0, w: 1 };
 const poseAt = (x, y, z, reach = 0.5) => ({ flags: 1, parts: [{ p: { x, y, z }, q: Q }, { p: { x: x - reach, y, z }, q: Q }, { p: { x: x + reach, y, z }, q: Q }] });
@@ -323,6 +323,69 @@ test('monster mode: lobby, choice, seizing, tearing, throwing, abilities, two mi
   assert.equal(round.monster.id, prey.id, 'then it is somebody else');
   room.remove(prey);
   assert.equal(round.phase, 'lobby', 'a round without its monster ends');
+});
+
+test('monster mode: the boss drags everyone nearby in', async () => {
+  const { room, players: [a, b], last, run, say, stand, t } = await setup(['A', 'B']);
+  const { round } = room;
+  say(a, { t: 'mode', mode: 'monster' });
+  run(LOBBY_MS + 100);
+  const boss = room.players.get(round.monster.id), prey = boss === a ? b : a;
+  say(boss, { t: 'pick', kind: 'boss' });
+  assert.equal(last('spawn').kind, 'boss');
+  t.now += 4000;
+  stand(boss, 0, 1.2, 14, 1);
+  stand(prey, 1, 1, 24);
+  const { hp } = prey.body;
+  say(boss, { t: 'ability' });
+  assert.deepEqual([last('ability').kind, last('ability').hit], ['boss', [prey.id]]);
+  assert.ok(prey.body.thrown.until > t.now && prey.body.hp === hp, 'the pull itself is harmless');
+  stand(boss, 0, 1.2, 14, 1);
+  stand(prey, 1, 1, 14);
+  prey.powers.god = true;
+  for (const hand of [0, 1]) say(boss, { t: 'seize', to: prey.id, hand, part: PART.armL });
+  say(boss, { t: 'rip', to: prey.id, part: PART.armL });
+  assert.deepEqual([prey.body.cuts, prey.body.hp], [[0, 0], hp], 'nobody tears the invincible');
+  round.stop(t.now);
+  assert.deepEqual([round.phase, boss.role], ['lobby', null]);
+});
+
+test('acid capuchins: a blaster of their own that melts, only outside of roles', async () => {
+  const { room, players: [a, b], last, run, say, stand, sent, t } = await setup(['A', 'B']);
+  const { combat, round } = room, blaster = weaponIndex('AcidBlaster');
+  const turn = (player, wear) => (player.setProfile('A', 0, wear), round.outfit(player));
+  const near = () => (stand(a, 10, 1, 4), stand(b, 11, 1, 4));
+  near();
+  say(b, { t: 'grab', w: blaster, hand: 0, aim: [0, 0, 0, 1] });
+  assert.equal(last('grab'), undefined, 'not for everyone');
+  turn(a, ACID | 1);
+  assert.deepEqual(sent.findLast((m) => m.t === 'issue'), { to: 'A', t: 'issue', w: blaster });
+  say(a, { t: 'grab', w: blaster, hand: 1, aim: [0, 0, 0, 1] });
+  assert.equal(combat.weapons[blaster].holder, a.id);
+  say(a, { t: 'drop', w: blaster, from: [0, 1, 0], v: [0, 0, 0], p: [0, 0.5, 0], yaw: 0 });
+  assert.deepEqual([combat.weapons[blaster].holder, combat.weapons[blaster].issued], [-1, a.id], 'put away, still theirs');
+
+  combat.damage(b, { by: a, weapon: blaster, part: PART.torso, amount: 9, at: [0, 0, -0.1], dir: [1, 0, 0] }, t.now);
+  const { hp } = b.body;
+  assert.equal(b.body.wounds.length, 0, 'acid leaves nothing to bandage');
+  run(1000);
+  assert.ok(b.body.hp < hp - 7 && b.body.hp > hp - 13, 'it goes on burning');
+  run(4000);
+  const healed = b.body.hp;
+  run(1000);
+  assert.equal(b.body.hp, healed, 'and stops');
+  combat.damage(b, { by: a, weapon: blaster, part: PART.torso, amount: 200, at: [0, 0, -0.1], dir: [1, 0, 0] }, t.now);
+  assert.equal(last('die').melt, true);
+  turn(a, 1);
+  assert.equal(combat.weapons[blaster].issued, -1, 'gone with the skin');
+});
+
+test('forms: skins are colors, acid is worn, roles come first', () => {
+  assert.deepEqual([GOLDEN, CRYSTAL, 0xffffff].map(cleanColor), [GOLDEN, CRYSTAL, 0xffffff]);
+  assert.equal(cleanColor(CRYSTAL + 1), COLORS[0]);
+  assert.equal(cleanWear(255), ACID * 2 - 1);
+  const body = (role, kind, color, wear) => bodyOf({ role, kind, color, wear });
+  assert.deepEqual([body(null, null, GOLDEN, 0), body(null, null, CRYSTAL, 1), body(null, null, GOLDEN, ACID), body('cop', null, 5, ACID), body('monster', 'boss', GOLDEN, ACID)], ['golden', 'glass', 'acid', 'gorilla', 'boss']);
 });
 
 test('prison with computer cops: they patrol, find, shoot, and see badly at night', async () => {

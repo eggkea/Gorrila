@@ -1,6 +1,6 @@
 import { Color, DirectionalLight, Fog, Group, HemisphereLight, PerspectiveCamera, Quaternion, Scene, Vector3, WebGLRenderer } from 'three';
 import { MONSTERS } from '../../../shared/modes.js';
-import { cleanRoom, inBounds } from '../../../shared/protocol.js';
+import { bodyOf, cleanRoom, inBounds } from '../../../shared/protocol.js';
 import { MAX_HP, PART, RESPAWN_MS, WEAPONS } from '../../../shared/weapons.js';
 import { Sound } from '../audio.js';
 import { Network } from '../multiplayer/Network.js';
@@ -26,6 +26,7 @@ const MAX_STEPS = 6; // after a hitch, drop time instead of spiraling
 const SNAP_TURN = Math.PI / 6;
 const SMOOTH_TURN = 2.2; // rad/s
 const SLAM = 6; // meters per second lost at once by a thrown player that hurt
+const FLY_SPEED = 9; // m/s
 const FINGERTIP = 0.1; // from the palm along the fingers, which are -Y in grip space
 
 const eye = { p: new Vector3(), q: new Quaternion() };
@@ -33,6 +34,8 @@ const tips = [new Vector3(), new Vector3()];
 const ahead = new Vector3();
 const grip = new Vector3();
 const before = new Vector3();
+const flight = new Vector3();
+const facing = new Quaternion();
 const pointers = [0, 1].map(() => ({ p: new Vector3(), q: new Quaternion(), trigger: false }));
 
 export class Game {
@@ -78,8 +81,10 @@ export class Game {
     this.claws = new Claws(this.scene, this);
     this.dead = false;
     this.role = null; // null, 'monster', 'prisoner', 'escaped' or 'cop'
+    this.kind = null; // which monster
     this.bleeding = []; // ids of this player's open wounds
     this.blind = 0; // 0 to 1, after a shriek
+    this.powers = {}; // what the server lets this player do beyond the rules
     this.thrown = 0; // seconds left in which hitting something hurts
     this.remotes = new Map(); // id -> { model, tag, player, flags, pose, dead, velocity }
     this.vrMenu = new VRMenu(this.rig, this.network, this.round, { stop: () => this.#stopMode(), respawn: () => this.respawn(), exit: () => renderer.xr.getSession()?.end() });
@@ -87,18 +92,18 @@ export class Game {
     settings.onChange((s, changed) => {
       if ('volume' in changed) this.sound.setVolume(s.volume);
       if ('color' in changed && !this.role) this.model?.setColor(s.color);
+      if ('color' in changed || 'wear' in changed) this.#dress(this.network.id);
       if ('room' in changed && this.network.profile && s.room !== this.network.profile.room) this.network.connect(s);
       else if ('name' in changed || 'color' in changed || 'wear' in changed) this.network.setProfile(s);
-      if ('wear' in changed) {
-        this.wardrobe.show();
-        this.model.wear = s.wear;
-      }
+      if ('wear' in changed) this.model.wear = s.wear;
+      if ('color' in changed || 'wear' in changed) this.wardrobe?.show();
     });
     addEventListener('keydown', (e) => {
       if (!this.desktop.locked || e.repeat) return;
       if (e.code === 'KeyR') this.respawn();
       if (e.code === 'KeyQ') this.claws.ability();
-      if (e.code === 'Digit1' || e.code === 'Digit2') this.round.pick(Number(e.code.at(-1)) - 1);
+      if (e.code === 'KeyM') this.#panel();
+      if (/^Digit[1-9]$/.test(e.code)) this.round.pick(Number(e.code.at(-1)) - 1);
     });
     addEventListener('mousedown', (e) => (this.clicking ||= e.button === 0));
     addEventListener('mouseup', () => (this.clicking = false));
@@ -127,9 +132,10 @@ export class Game {
       if (hand >= 0) this.pulse(hand, 0.4, 20);
     };
     this.computer = new Computer(this.scene, this.network, this.round, pressed, (room) => this.#go(room));
-    this.wardrobe = new Wardrobe(this.view.forest, pressed);
+    this.wardrobe = new Wardrobe(this.view.forest, pressed, weapons);
+    this.#dress(this.network.id);
     // Compile everything that shows up later, or the first monster would stall the headset.
-    const later = Object.keys(MONSTERS).map((kind) => new PlayerModel(this.scene, 0xffffff, { kind }));
+    const later = ['gorilla', 'golden', 'glass', 'acid', ...Object.keys(MONSTERS)].filter((kind) => kind !== this.model.kind).map((kind) => new PlayerModel(this.scene, 0xffffff, { kind }));
     const hurt = [this.model, ...later].map((model) => {
       model.visible = true;
       const twin = model.copy();
@@ -159,6 +165,40 @@ export class Game {
   /** Ask the server for another room. Without a connection there is nobody to ask. */
   #go(room) {
     if (!this.network.send({ t: 'go', room })) settings.set({ room: cleanRoom(room) });
+  }
+
+  /** Open or close the server's panel right here. The server decides who gets one. */
+  #panel() {
+    if (this.list.visible) this.list.close();
+    else this.network.send({ t: 'panel' });
+  }
+
+  /** Put a player into the body that goes with their role, color and what they wear. */
+  #dress(id) {
+    const mine = id === this.network.id, remote = this.remotes.get(id), model = mine ? this.model : remote?.model;
+    if (!model) return;
+    const { role, kind: monster } = mine ? this : remote.player, { color } = model, { wear } = mine ? settings.get() : remote.player;
+    const kind = bodyOf({ role, kind: monster, color, wear });
+    if (kind === model.kind) return;
+    const fresh = new PlayerModel(this.scene, color, { local: mine, kind });
+    this.gore?.replace(model, fresh);
+    fresh.wear = wear;
+    model.dispose();
+    if (mine) this.model = fresh;
+    else remote.model = fresh;
+  }
+
+  /** Where someone who flies wants to go: along the view, with the left thumbstick or the keys. */
+  #flight(space) {
+    const { player, desktop } = this, { head, hands: [left] } = player.tracked;
+    if (space) flight.set(Math.abs(left.stick) > 0.15 ? left.stick : 0, 0, Math.abs(left.push) > 0.15 ? left.push : 0);
+    else flight.copy(desktop.wish).setY(0);
+    flight.applyQuaternion(facing.multiplyQuaternions(player.rotation, head.q));
+    if (!space) flight.y += desktop.wish.y;
+    flight.clampLength(0, 1).multiplyScalar(FLY_SPEED);
+    const { x, y, z } = player.loco.head, ahead = 0.25;
+    if (!inBounds(player.zone, x + flight.x * ahead, y + flight.y * ahead, z + flight.z * ahead)) flight.set(0, 0, 0);
+    return flight;
   }
 
   /** The desktop's button: is there something to press under the crosshair? */
@@ -278,6 +318,7 @@ export class Game {
       desktop.scoped = held >= 0 && Boolean(WEAPONS[held].scope);
       desktop.zoom = this.scope.zoomed ? WEAPONS[held].scope.zoom : 1;
       desktop.long = player.scale;
+      desktop.flying = Boolean(this.powers.fly);
       desktop.read(dt, tracked);
     }
     if (this.rebase && headTracked) {
@@ -289,6 +330,7 @@ export class Game {
 
     const speedBefore = player.body.velocity.length(), touching = player.pose.flags;
     before.copy(player.body.velocity);
+    player.fly = this.powers.fly && !this.dead ? this.#flight(space) : null;
     const caught = !this.dead && this.claws.grip(this.network.id, grip);
     if (caught) player.carry(caught);
     else player.advance(this.dead ? 0 : steps); // the dead only look around
@@ -367,6 +409,8 @@ export class Game {
       this.openMenu = false;
     }
     this.menuDown = menuDown;
+    if (left.press && !this.pressDown) this.#panel();
+    this.pressDown = left.press;
     this.rig.updateMatrixWorld();
     this.vrMenu.update(tracked.hands);
 
@@ -392,20 +436,21 @@ export class Game {
   #welcome({ weapons, round }) {
     this.claws.clear();
     this.list.close();
+    this.powers = {};
     this.#spawn({ id: this.network.id, role: null, kind: null, hp: MAX_HP, zone: 'forest' });
     this.#setRound(round);
     this.weapons.sync(weapons, round.zone);
   }
 
   #setRound(state) {
-    const { zone } = this.round.state;
+    const { zone, phase } = this.round.state;
     this.round.onState(state);
     this.computer.onMode();
     this.menu.setMode(state.mode);
     this.vrMenu.draw();
     if (state.text) this.hud.say(state.text, 5);
     if (zone !== state.zone || state.phase === 'lobby') this.claws.clear();
-    if (zone !== state.zone) this.weapons.sync([], state.zone);
+    if (zone !== state.zone || (phase !== 'lobby' && state.phase === 'lobby')) this.weapons.sync([], state.zone);
   }
 
   #nameOf(id) {
@@ -430,7 +475,11 @@ export class Game {
     else if (msg.t === 'go') settings.set({ room: msg.room });
     else if (msg.t === 'panel') this.list.onMessage(msg);
     else if (msg.t === 'say') this.hud.say(msg.text);
-    else if (msg.t === 'issue') this.weapons.issued = msg.w;
+    else if (msg.t === 'issue') this.weapons.onIssue(msg.w);
+    else if (msg.t === 'powers') {
+      this.powers = msg;
+      this.hud.say(`${msg.fly ? 'Flying' : 'Walking'}  ·  ${msg.god ? 'invincible' : 'vulnerable'}  ·  ${msg.might ? 'one-hit kills' : 'normal hits'}`);
+    }
     else if (msg.t === 'seize') {
       if (msg.to === this.network.id && !this.claws.held.has(msg.to)) this.hud.say('Caught! Shoot it');
       this.claws.onSeize(msg);
@@ -463,6 +512,11 @@ export class Game {
       this.blind = 1.8;
       this.weapons.drop(0);
       this.weapons.drop(1);
+    } else if (msg.kind === 'boss') {
+      // Dragged in, in an arc that ends at the boss.
+      const { p } = this.player.pose.parts[0], { velocity } = this.player.body;
+      velocity.set(msg.at[0] - p.x, 0, msg.at[2] - p.z).multiplyScalar(1.15).clampLength(0, 16).setY(5 + Math.max(-2, Math.min(4, msg.at[1] - p.y)));
+      this.thrown = 2;
     } else {
       const { p } = this.player.pose.parts[0];
       this.player.body.velocity.set(p.x - msg.at[0], 0, p.z - msg.at[2]).setLength(4).setY(6);
@@ -497,14 +551,15 @@ export class Game {
     if (!body) return;
     this.sound.flesh(body.pose.parts[0].p, msg.blunt);
     this.gore.hit(body.model, msg);
-    if (msg.cut) this.gore.sever(body.model, msg.cut, new Vector3(...msg.d), body.velocity, msg.wound);
+    if (msg.cut) this.gore.sever(body.model, msg.cut, new Vector3(...msg.d), body.velocity, msg.wound, Boolean(WEAPONS[msg.w]?.acid));
   }
 
   #die(msg) {
     this.claws.onThrow(msg);
     const body = this.#body(msg.id);
     if (body) {
-      this.gore.die(body.model, { dir: new Vector3(...msg.d), part: msg.part, velocity: body.velocity });
+      this.gore.die(body.model, { dir: new Vector3(...msg.d), part: msg.part, velocity: body.velocity, melt: msg.melt });
+      if (msg.melt) this.sound.sizzle(body.pose.parts[0].p);
       body.model.visible = false;
     }
     if (msg.id === this.network.id) {
@@ -512,7 +567,7 @@ export class Game {
       this.weapons.drop(1);
       this.dead = true;
       this.respawnAt = performance.now() + RESPAWN_MS;
-      this.hud.say(msg.by === null ? 'You bled out' : `${this.#nameOf(msg.by)} killed you`, 5);
+      this.hud.say(msg.by === null ? 'You bled out' : `${this.#nameOf(msg.by)} ${msg.melt ? 'melted' : 'killed'} you`, 5);
       this.bleeding = [];
       this.hud.bleeding = this.thrown = 0;
     } else {
@@ -521,7 +576,7 @@ export class Game {
       remote.dead = true;
       remote.tag.visible = false;
       const count = msg.by === this.network.id ? ` (${msg.kills})` : '';
-      this.hud.say(msg.by === null ? `${remote.player.name} bled out` : `${this.#nameOf(msg.by)} killed ${remote.player.name}${count}`);
+      this.hud.say(msg.by === null ? `${remote.player.name} bled out` : `${this.#nameOf(msg.by)} ${msg.melt ? 'melted' : 'killed'} ${remote.player.name}${count}`);
     }
   }
 
@@ -532,22 +587,16 @@ export class Game {
     this.gore.forget(model);
     model.heal();
     this.claws.onThrow(msg);
-    const body = kind ?? 'gorilla', monster = MONSTERS[kind];
-    if (body !== model.kind) {
-      model.dispose();
-      const fresh = new PlayerModel(this.scene, model.color, { local: mine, kind: body });
-      if (mine) this.model = fresh;
-      else remote.model = fresh;
-      fresh.wear = model.wear;
-    }
-    if (color !== undefined) this.modelOf(id).setColor(color);
+    const monster = MONSTERS[kind];
+    if (color !== undefined) model.setColor(color);
+    if (mine) Object.assign(this, { role, kind });
     if (remote) {
       Object.assign(remote, { dead: false, pose: null, moving: false });
-      Object.assign(remote.player, { role, kind });
+      Object.assign(remote.player, { role, kind, ...(color !== undefined && { color }) });
     }
+    this.#dress(id);
     if (!mine) return;
     this.dead = false;
-    this.role = role;
     this.bleeding = [];
     this.thrown = this.hud.bleeding = 0;
     this.player.lost.fill(false);
@@ -572,7 +621,7 @@ export class Game {
   }
 
   #addRemote(player) {
-    const model = new PlayerModel(this.scene, player.color, { kind: player.kind ?? 'gorilla' });
+    const model = new PlayerModel(this.scene, player.color, { kind: bodyOf(player) });
     model.wear = player.wear;
     player.cuts?.forEach((cut) => cut && model.cut(cut)); // joined after the fight
     this.remotes.set(player.id, { model, player, flags: 0, tag: this.#tag(player.name), pose: null, dead: Boolean(player.dead), velocity: new Vector3(), last: new Vector3() });
@@ -597,6 +646,7 @@ export class Game {
     if (!remote) return;
     remote.player.color = player.color;
     remote.model.setColor(player.color);
+    this.#dress(player.id);
     remote.model.setWear(player.wear);
     this.#dropTag(remote.tag);
     remote.tag = this.#tag(player.name);

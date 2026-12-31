@@ -5,7 +5,7 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BOXES, PRISON_Y } from '../../../shared/prison.js';
-import { MIRROR, STANDS, TERRAIN, WARDROBE, overHole } from '../../../shared/wardrobe.js';
+import { FIGURE, MIRROR, STANDS, TERRAIN, WARDROBE, overHole } from '../../../shared/wardrobe.js';
 import { BASES, PLINTHS, STUMP } from '../../../shared/weapons.js';
 import { CollisionWorld } from './Collision.js';
 
@@ -401,6 +401,8 @@ function wardrobe(b) {
     g.translate(at.x, (at.top + floor - 0.05) / 2, at.z);
     b.add(g, STONE);
   }
+  const { x: fx, z: fz, r, top: high } = FIGURE;
+  slab([fx - r, floor - 0.05, fz - r], [fx + r, high, fz + r], 0x3f6a2a);
 }
 
 const CONCRETE = 0x84857d, SAND = 0x9b8a63, OLIVE = 0x4f5a37, RUST = 0x6e4a33, IRON = 0x50565a;

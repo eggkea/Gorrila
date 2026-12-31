@@ -71,6 +71,7 @@ export function attachGameServer(http, { allowedOrigins = [], adminCode = proces
       if (admin.is(msg.room)) return send(ws, { t: 'go', room: 'PUBLIC' }); // only typed at the computer, never kept as someone's room
       who.seat = rooms.join(msg.room, ws, msg);
       if (!who.seat) ws.close(4002, 'room full');
+      admin.recognize(who);
     };
 
     /** Typed at the computer: the server says where that leads before the client leaves its room. */
@@ -104,10 +105,13 @@ export function attachGameServer(http, { allowedOrigins = [], adminCode = proces
         clearTimeout(joinTimer);
         join(msg, now);
       } else if (msg?.t === 'go' && seat) go(msg, now);
-      else if (msg?.t === 'act') admin.act(who, msg.id);
+      else if (msg?.t === 'act') admin.act(who, msg.id, now);
+      else if (msg?.t === 'panel') admin.call(who);
       else if (msg?.t === 'profile' && seat) {
+        const { acid } = seat.player;
         seat.player.setProfile(msg.name, msg.color, msg.wear);
         seat.room.broadcast({ t: 'profile', player: seat.player.info }, seat.player);
+        if (seat.player.acid !== acid) seat.room.round.outfit(seat.player);
       } else if (seat && msg) {
         seat.room.combat.handle(seat.player, msg, now);
         seat.room.round.handle(seat.player, msg, now);

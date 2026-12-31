@@ -64,6 +64,10 @@ export class Referee {
     if (!lastHead || (atSpawn && apart(lastHead, head) > 2)) trail.length = 0;
     else if (!carried && !player.carried && !this.clear(lastHead, head)) return this.refuse(player, 'went through a wall', now);
     player.carried = carried;
+    if (player.powers.fly) {
+      trail.length = 0;
+      return true;
+    }
 
     const { clock } = player;
     if (trail.length && clock - trail[0].t < SAMPLE) return true;

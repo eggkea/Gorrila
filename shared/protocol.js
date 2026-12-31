@@ -15,6 +15,10 @@ export const inBounds = (zone, x, y, z, slack = 0) => Math.hypot(x, z) <= BOUNDS
 
 export const COLORS = [0xff5a3c, 0xffa62b, 0xffe14d, 0x6fdc5b, 0x2ec4b6, 0x3fa7ff, 0x7a6bff, 0xff6fb5, 0xf2f2f2, 0x6b4a34];
 
+// Two skins that are chosen like a color: a polished and a see-through capuchin.
+export const GOLDEN = 0x1000000, CRYSTAL = 0x1000001, SKINS = [GOLDEN, CRYSTAL];
+export const plainColor = (c) => ({ [GOLDEN]: 0xffb52e, [CRYSTAL]: 0x8fd8ff })[c] ?? c;
+
 /** pose: { flags, parts: [head, left, right] }, each part { p: {x,y,z}, q: {x,y,z,w} } */
 export function writePose(view, at, pose) {
   view.setUint8(at++, pose.flags);
@@ -50,6 +54,10 @@ export const cleanName = (s) =>
 export const cleanRoom = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || 'PUBLIC';
 
 export const ACCESSORIES = ['glasses', 'tophat']; // names in accessories.glb; a player wears a set of them, one bit each
-export const cleanWear = (n) => (Number.isInteger(n) ? n & (2 ** ACCESSORIES.length - 1) : 0);
+export const ACID = 1 << ACCESSORIES.length; // and one more for being an acid capuchin
+export const cleanWear = (n) => (Number.isInteger(n) ? n & (2 * ACID - 1) : 0);
 
-export const cleanColor = (c) => (Number.isInteger(c) && c >= 0 && c <= 0xffffff ? c : COLORS[0]);
+export const cleanColor = (c) => (SKINS.includes(c) || (Number.isInteger(c) && c >= 0 && c <= 0xffffff) ? c : COLORS[0]);
+
+/** Which body a player has. Roles come with their own colors, and nobody brings an acid blaster to prison. */
+export const bodyOf = ({ role, kind, color, wear }) => kind ?? (role === null && wear & ACID ? 'acid' : { [GOLDEN]: 'golden', [CRYSTAL]: 'glass' }[color]) ?? 'gorilla';

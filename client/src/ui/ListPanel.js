@@ -1,10 +1,11 @@
 import { Board } from './Board.js';
 
-const W = 1024, H = 800, ROW = 84, TOP = 120, PAGE = 7, FAR = 4;
+const W = 1024, H = 960, ROW = 84, TOP = 290, PAGE = 6;
 
-/** A list the server sends, with a button on some rows. What it says and does is up to the server. */
+/** Buttons and a list the server sends, with a button on some rows. What it says and does is up to the server. */
 export class ListPanel {
   #title = '';
+  #tools = [];
   #rows = [];
   #page = 0;
   #shown = -1;
@@ -18,9 +19,10 @@ export class ListPanel {
     return this.board.visible;
   }
 
-  onMessage({ title, rows, open }) {
+  onMessage({ title, tools = [], rows, open }) {
     if (!this.visible && !open) return; // an update that was on its way when it was closed
     this.#title = title;
+    this.#tools = tools;
     this.#rows = rows;
     if (open) this.board.open(this.game.player.pose.parts[0]);
     this.#draw();
@@ -40,6 +42,7 @@ export class ListPanel {
     const rows = this.#rows.slice(this.#page * PAGE, (this.#page + 1) * PAGE);
     const button = (x, w, label, act) => ({ x, y: H - 84, w, h: 64, label, act });
     return [
+      ...this.#tools.map(({ id, label, on }, i) => ({ x: 40 + (i % 3) * 320, y: 104 + Math.floor(i / 3) * 86, w: 304, h: 72, label, on, act: () => this.game.network.send({ t: 'act', id }) })),
       ...rows.flatMap((row, i) => (row.act ? [{ x: W - 230, y: TOP + i * ROW, w: 190, h: ROW - 14, label: row.act, act: () => this.game.network.send({ t: 'act', id: row.id }) }] : [])),
       ...(this.#pages > 1 ? [button(40, 200, 'Back', () => (this.#page = Math.max(0, this.#page - 1))), button(260, 200, 'More', () => this.#page++)] : []),
       button(W - 230, 190, 'Close', () => this.close()),
@@ -48,7 +51,7 @@ export class ListPanel {
 
   update(pointers) {
     if (!this.visible) return;
-    if (this.game.player.pose.parts[0].p.distanceTo(this.board.group.position) > FAR) return this.close();
+    this.board.follow(this.game.player.pose.parts[0].p);
     const buttons = this.#buttons, press = this.board.point(pointers, buttons);
     if (press >= 0) buttons[press].act();
     if (press >= 0 || this.board.hover !== this.#shown) this.#draw();
@@ -76,11 +79,11 @@ export class ListPanel {
     });
     if (this.#pages > 1) text(`${this.#page + 1} / ${this.#pages}`, 500, H - 42, '600 28px', '#a9b8aa', 200);
     buttons.forEach((b, i) => {
-      g.fillStyle = i === hover ? '#ffc53d' : '#34463b';
+      g.fillStyle = i === hover ? '#ffc53d' : b.on ? '#2f8f4e' : '#34463b';
       g.beginPath();
       g.roundRect(b.x, b.y, b.w, b.h, 16);
       g.fill();
-      text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 11, '700 32px', i === hover ? '#221a00' : '#fff', b.w - 20, 'center');
+      text(b.on ? `${b.label}: on` : b.label, b.x + b.w / 2, b.y + b.h / 2 + 11, '700 32px', i === hover ? '#221a00' : '#fff', b.w - 20, 'center');
     });
     this.board.texture.needsUpdate = true;
   }

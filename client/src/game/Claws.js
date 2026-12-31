@@ -1,11 +1,13 @@
 import { ConeGeometry, DynamicDrawUsage, IcosahedronGeometry, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshPhongMaterial, Quaternion, Vector3 } from 'three';
 import { MONSTERS, SEIZE_REACH } from '../../../shared/modes.js';
+import { plainColor } from '../../../shared/protocol.js';
 import { PART } from '../../../shared/weapons.js';
 import { groundHeight } from './World.js';
 import { nearestPart } from './hitTest.js';
 
 const PULL = 0.5; // meters the hands must move apart to tear something off
 const SPIKES = 44, SPIKE_LIFE = 1.7;
+const ARM_TIME = 0.8;
 const HANG = new Vector3(0, 0.16, 0); // a caught body's head above the fist
 
 const UP = new Vector3(0, 1, 0);
@@ -23,6 +25,7 @@ export class Claws {
   #apart = 0;
   #asked = 0;
   #spikes = [];
+  #arms = []; // tentacles that pull someone in: { by, to, age }
   #ring = 0;
 
   constructor(scene, game) {
@@ -68,7 +71,7 @@ export class Claws {
     return pose ? out.copy(pose.parts[1 + hold.hand].p).add(HANG) : null;
   }
 
-  onAbility({ id, kind, at }) {
+  onAbility({ id, kind, at, hit }) {
     const { game } = this, center = new Vector3(...at);
     game.sound.roar(center, kind === 'grinner');
     if (id === game.network.id) this.readyAt = performance.now() + MONSTERS[kind].cooldown;
@@ -79,6 +82,9 @@ export class Claws {
       this.wave.position.copy(center);
       return;
     }
+    this.spikes.material.color.set(kind === 'boss' ? plainColor(this.game.modelOf(id)?.color ?? 0x77706c) : 0xc02bd0);
+    this.spikes.material.emissive.set(kind === 'boss' ? 0x1a0808 : 0x4a0d58);
+    if (kind === 'boss') return void (this.#arms = hit.map((to) => ({ by: id, to, age: 0 })));
     this.#spikes = Array.from({ length: SPIKES }, (_, i) => {
       const a = i * 2.39996, r = 1.2 + (MONSTERS.crystal.radius - 1.2) * Math.sqrt(i / SPIKES), x = center.x + Math.cos(a) * r, z = center.z + Math.sin(a) * r;
       return { at: new Vector3(x, groundHeight(x, z) - 0.1, z), turn: new Quaternion().setFromUnitVectors(UP, new Vector3(Math.cos(a) * 0.45, 1, Math.sin(a) * 0.45).normalize()), size: 0.8 + ((i * 7) % 5) * 0.28, age: -r * 0.05 };
@@ -150,7 +156,24 @@ export class Claws {
     if (this.game.role === 'monster' && !this.game.dead && performance.now() > this.readyAt) this.game.network.send({ t: 'ability' });
   }
 
+  /** From the boss to everyone it drags in: out in a moment, then back with them. */
+  #reach(dt) {
+    this.#arms = this.#arms.filter((arm) => (arm.age += dt) < ARM_TIME);
+    this.#arms.forEach((arm, i) => {
+      const a = this.game.poseOf(arm.by), b = this.game.poseOf(arm.to);
+      if (a && b) {
+        const from = p.copy(a.parts[0].p).setY(a.parts[0].p.y - 1.2), way = s.copy(b.parts[0].p).setY(b.parts[0].p.y - 0.35).sub(from), length = way.length();
+        m.compose(from, q.setFromUnitVectors(UP, way.divideScalar(length || 1)), s.set(1.1, length * Math.min(1, arm.age / 0.15), 1.1));
+      } else m.makeScale(0, 0, 0);
+      this.spikes.setMatrixAt(i, m);
+    });
+    for (let i = this.#arms.length; i < SPIKES; i++) this.spikes.setMatrixAt(i, m.makeScale(0, 0, 0));
+    this.spikes.instanceMatrix.needsUpdate = true;
+    this.spikes.visible = this.#arms.length > 0;
+  }
+
   #effects(dt) {
+    if (this.#arms.length) this.#reach(dt);
     if (this.#spikes.length) {
       let alive = false;
       this.#spikes.forEach((k, i) => {

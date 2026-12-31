@@ -1,4 +1,5 @@
 import { PRISON_HOMES } from './prison.js';
+import { MAX_PLAYERS } from './protocol.js';
 
 // Weapon stats and combat rules shared by the client (feel) and the server (truth).
 // `mesh` is the object name in client/src/assets/weapons.glb. Damage is per bullet, pellet or swing.
@@ -42,6 +43,8 @@ export const WEAPONS = [
   melee('Shovel', 'Shovel', 45, 500, true),
   { ...melee('BoxingGlove', 'Boxing Glove', 38, 260, true), fist: true },
   ...Array(8).fill(bandage),
+  // One for every acid capuchin. They wait nowhere: whoever is one can draw it.
+  ...Array(MAX_PLAYERS).fill({ ...gun('AcidBlaster', 'Acid Blaster', 'auto', 9, 90, 0.03), range: 24, acid: true }),
 ];
 
 export const PART = { head: 0, torso: 1, armL: 2, armR: 3 };
@@ -54,6 +57,8 @@ export const HEAD_SEVER_DAMAGE = 45; // a killing head hit at least this strong 
 export const STUMP_BLEED = 4; // health per second from a lost arm until it is bandaged
 export const WOUND_BLEED = 1.2; // and from every open wound, until it is bandaged or clots
 export const CLOT_MS = 20000;
+export const BURN = 10; // health per second while acid is on the skin
+export const BURN_MS = 3000; // how long a splash stays there; dying meanwhile is melting
 export const MAX_WOUNDS = 8;
 export const AID_REACH = 0.24; // band-aid to wound
 export const GRAB_REACH = 0.5;
@@ -71,7 +76,7 @@ const HOMES = (() => {
   for (let a = -Math.PI; a < Math.PI; a += 0.005) {
     if (gaps.every(([g, w]) => Math.abs(Math.atan2(Math.sin(a - g), Math.cos(a - g))) > w)) free.push(a);
   }
-  const ring = WEAPONS.filter((w) => w.kind !== 'aid');
+  const ring = WEAPONS.filter((w) => w.kind !== 'aid' && !w.acid);
   const homes = ring.map((_, i) => {
     // Step through the ring so guns and melee weapons end up mixed.
     const a = free[Math.floor((((i * 7) % ring.length) + 0.5) * (free.length / ring.length))];

@@ -1,14 +1,15 @@
 import { Color, ImageLoader } from 'three';
 import crystalImage from '../assets/crystal.jpg?url';
 import grinnerImage from '../assets/grinner.jpg?url';
+import bossImage from '../assets/boss.jpg?url';
 import { MODES, MONSTERS } from '../../../shared/modes.js';
 import { Board } from '../ui/Board.js';
 import { SKY } from './World.js';
 
-const W = 1024, H = 600, WIDE = 1.15; // panel, pixels and meters
-const IMAGES = { crystal: crystalImage, grinner: grinnerImage };
+const W = 1380, H = 600, WIDE = 1.5; // panel, pixels and meters
+const IMAGES = { crystal: crystalImage, grinner: grinnerImage, boss: bossImage };
 const KINDS = Object.keys(MONSTERS);
-const CARD = { w: 450, h: 440, y: 120, x: [40, 534] }, AREAS = CARD.x.map((x) => ({ ...CARD, x }));
+const CARD = { w: 415, h: 440, y: 120 }, AREAS = KINDS.map((_, i) => ({ ...CARD, x: 40 + i * 442 }));
 
 // Light: how bright the world is, how far one can see, and the color of the distance.
 const DAY = { level: 1, near: 14, far: 88, sky: SKY, hemisphere: 0.95, sun: 1.15 };
@@ -102,7 +103,7 @@ export class Round {
     g.fillStyle = '#ff6d5a';
     g.fillText('YOU ARE THE MONSTER', W / 2, 80);
     KINDS.forEach((kind, i) => {
-      const x = CARD.x[i], { name, ability, about } = MONSTERS[kind], hot = hover === i;
+      const { x } = AREAS[i], { name, ability, about } = MONSTERS[kind], hot = hover === i;
       g.fillStyle = hot ? '#5a2b2b' : '#2a2226';
       g.beginPath();
       g.roundRect(x, CARD.y, CARD.w, CARD.h, 24);
@@ -110,7 +111,7 @@ export class Round {
       g.lineWidth = 6;
       g.strokeStyle = hot ? '#ffc53d' : '#4a3a40';
       g.stroke();
-      if (this.images[kind]) g.drawImage(this.images[kind], x + 105, CARD.y + 14, 240, 240);
+      if (this.images[kind]) g.drawImage(this.images[kind], x + (CARD.w - 240) / 2, CARD.y + 14, 240, 240);
       text(`${i + 1}  ${name}`, x + CARD.w / 2, CARD.y + 306, '800 46px', '#fff');
       text(ability, x + CARD.w / 2, CARD.y + 358, '700 32px', '#ffc53d');
       text(about, x + CARD.w / 2, CARD.y + 402, '26px', '#cbbfc2');

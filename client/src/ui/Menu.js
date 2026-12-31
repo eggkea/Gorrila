@@ -1,4 +1,4 @@
-import { COLORS, cleanName } from '../../../shared/protocol.js';
+import { COLORS, SKINS, cleanName, plainColor } from '../../../shared/protocol.js';
 import { settings } from '../settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -19,11 +19,12 @@ export function statusText({ status, room, players }) {
 export class Menu {
   constructor(actions) {
     const s = settings.get();
-    const names = ['Red orange', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Violet', 'Pink', 'White', 'Brown'];
-    $('colors').append(...COLORS.map((c, i) => {
+    const names = ['Red orange', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Violet', 'Pink', 'White', 'Brown', 'Golden', 'Crystal'];
+    $('colors').append(...[...COLORS, ...SKINS].map((c, i) => {
       const input = Object.assign(document.createElement('input'), { type: 'radio', name: 'color', value: c, title: names[i], checked: c === s.color });
       input.setAttribute('aria-label', names[i]);
-      input.style.setProperty('--c', `#${c.toString(16).padStart(6, '0')}`);
+      const css = `#${plainColor(c).toString(16).padStart(6, '0')}`;
+      input.style.setProperty('--c', SKINS.includes(c) ? `linear-gradient(135deg, ${css} 25%, #fff 42%, ${css} 60%)` : css);
       return input;
     }));
     $('colors').addEventListener('change', (e) => settings.set({ color: Number(e.target.value) }));

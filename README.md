@@ -42,6 +42,8 @@ Then open `http://localhost:5173` in the Quest Browser.
 | Band-aid | Hold it to a wound, yours or someone else's | Left mouse: whoever is in front of you, or else yourself |
 | Put on an accessory, take it off | Touch it on its stand in the wardrobe | Click it |
 | Change the game mode | Poke a blue key on the computer in the stump | Click it |
+| Become the acid capuchin, change back | Touch the figure in the corner of the wardrobe; again on its empty block | Click it |
+| Draw the acid blaster again | Grip with an empty hand | `E` |
 | As the monster: catch, throw | Grip near a gorilla, swing and let go | `E`, `E` again |
 | As the monster: tear apart | Grip with both hands and pull | Hold left mouse while holding someone |
 | As the monster: ability | Trigger | `Q` |
@@ -50,7 +52,9 @@ Then open `http://localhost:5173` in the Quest Browser.
 | Menu | A, B, X or Y | `Esc` |
 | Respawn | In the menu | `R` |
 
-The wardrobe is under the meadow: follow the sign down the ramp in front of the stump. It has sunglasses, a top hat and a mirror. Everyone sees what you wear, and your browser remembers it.
+The wardrobe is under the meadow: follow the sign down the ramp in front of the stump. It has sunglasses, a top hat and a mirror. Everyone sees what you wear, and your browser remembers it. In the corner stands the acid capuchin: whoever becomes it owns an acid blaster, which burns for a few seconds after each hit and melts whoever dies of it. Acid capuchins are ordinary gorillas in prison and as the monster.
+
+Golden and crystal, the last two colors in the menu, are bodies of their own.
 
 Type a code at the computer, or add `?room=NAME` to the address, to share a private room. `PUBLIC` overflows into new rooms of 10.
 
@@ -59,7 +63,7 @@ Type a code at the computer, or add `?room=NAME` to the address, to share a priv
 Anyone can change the mode at the computer between rounds; everybody in the room plays it.
 
 - **Free play**: no rules.
-- **Monster** (2 or more players): after 15 seconds in the lobby one random player picks a monster and hunts for 2 minutes. It is twice as big, faster than the gorillas, and has 1500 health plus 1500 per gorilla. *Crystal* makes spikes burst out of the ground; *Grinner* shrieks, so gorillas nearby drop their weapons and can hardly see.
+- **Monster** (2 or more players): after 15 seconds in the lobby one random player picks a monster and hunts for 2 minutes. It is twice as big, faster than the gorillas, and has 1500 health plus 1500 per gorilla. *Crystal* makes spikes burst out of the ground; *Grinner* shrieks, so gorillas nearby drop their weapons and can hardly see; the *Boss* drags everyone nearby to itself with its tentacles.
 - **Prison AI** (1 or more): everyone is an orange prisoner, three computer-controlled cops patrol with guns.
 - **Prison VS** (2 or more): two random players (one if there are fewer than four) are blue cops with guns, the rest are prisoners.
 
