@@ -61,7 +61,7 @@ client/src/game/Locomotion.js   hands -> movement, a port of GorillaLocomotion's
 client/src/game/Physics.js      gravity, momentum, friction, head and body collision
 client/src/game/Collision.js    continuous sphere casts against the map's triangles
 client/src/game/World.js        the generated map and its baked lighting
-client/src/player/              local player, VR and desktop input, player models
+client/src/player/              local player, VR and desktop input, player model and arm solving
 client/src/multiplayer/         connection, interpolation
 client/src/ui/                  page menu and in-VR menu
 server/                         HTTP, rooms, movement validation
@@ -71,6 +71,6 @@ shared/protocol.js              wire format and limits used by both sides
 - **Movement** uses the constants shipped in GorillaLocomotion's prefab. To change the feel, edit the top of `Locomotion.js`.
 - **Timestep** is fixed, and matched to the headset's refresh rate so each frame gets one step from its own tracking data. Tests check that jumps are the same height from 60 to 120 Hz.
 - **Networking**: your own movement never waits for the server. Poses are 43 bytes, 20 times a second; others are shown about 110 ms in the past, interpolated. The server rejects impossible moves and sends that player to spawn. It cannot detect subtler cheating, because clients simulate themselves.
-- **Rendering**: about 20 draw calls and 85k triangles, no real-time shadows and no texture files.
+- **Rendering**: about 20 draw calls and 70k triangles for the map, plus two draw calls per player. No real-time shadows; the only texture files are the player's fur and face, inside `client/src/assets/player.glb`.
 
 Movement code is adapted from GorillaLocomotion (MIT), see [THIRD_PARTY.md](THIRD_PARTY.md). This is a fan-made project, not affiliated with Another Axiom or Gorilla Tag.

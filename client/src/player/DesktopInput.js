@@ -1,4 +1,4 @@
-import { Euler, Vector3 } from 'three';
+import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
 
 // Desktop testing drives the same two physical hands as VR: keys only animate where the hands are, and the
 // locomotion physics decides what that does to the body.
@@ -6,6 +6,9 @@ const REST = [new Vector3(-0.3, -0.3, -0.3), new Vector3(0.3, -0.3, -0.3)];
 const STRIDE_TIME = 0.52;
 const REACH = 0.8;
 const SLAM_TIME = 0.13;
+
+// WebXR grip orientation of a flat hand: palm down, fingers forward, thumb inward.
+const FLAT = [-1, 1].map((up) => new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(new Vector3(0, up, 0), new Vector3(0, 0, 1), new Vector3(up, 0, 0))));
 
 const e = new Euler(0, 0, 0, 'YXZ');
 const goal = new Vector3();
@@ -99,7 +102,7 @@ export class DesktopInput {
       }
       const at = this.#offsets[side].lerp(goal, 1 - Math.exp(-speed * dt));
       hand.p.copy(tracked.head.p).add(at);
-      hand.q.setFromEuler(e.set(this.#buttons[side] ? this.pitch : -0.4, 0, 0));
+      hand.q.setFromEuler(e.set(this.#buttons[side] ? this.pitch : 0, 0, 0)).multiply(FLAT[side]);
       hand.active = true;
     });
   }

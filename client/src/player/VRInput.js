@@ -12,6 +12,7 @@ export class VRInput {
   #sources = [null, null];
   #rays = [0, 1].map(() => ({ p: new Vector3(), q: new Quaternion() }));
 
+  /** Returns whether the headset itself is tracked; it often is not for the first frames of a session. */
   read(frame, space, tracked) {
     const viewer = frame.getViewerPose(space);
     if (viewer) copyPose(viewer.transform, tracked.head);
@@ -38,6 +39,7 @@ export class VRInput {
       hand.menu = Boolean(pad?.buttons[4]?.pressed || pad?.buttons[5]?.pressed);
       hand.stick = pad?.axes[2] ?? pad?.axes[0] ?? 0;
     });
+    return Boolean(viewer);
   }
 
   pulse(side, strength, ms) {

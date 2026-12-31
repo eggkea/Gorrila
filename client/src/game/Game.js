@@ -1,10 +1,10 @@
 import { Color, DirectionalLight, Fog, Group, HemisphereLight, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
-import { MAX_PLAYERS, BOUNDS } from '../../../shared/protocol.js';
+import { BOUNDS } from '../../../shared/protocol.js';
 import { Sound } from '../audio.js';
 import { Network } from '../multiplayer/Network.js';
 import { DesktopInput } from '../player/DesktopInput.js';
 import { Player } from '../player/Player.js';
-import { Gorillas, nameTag } from '../player/PlayerModel.js';
+import { PlayerModel, loadPlayerModel, nameTag } from '../player/PlayerModel.js';
 import { VRInput } from '../player/VRInput.js';
 import { settings } from '../settings.js';
 import { Menu } from '../ui/Menu.js';
@@ -41,8 +41,6 @@ export class Game {
     this.vrInput = new VRInput();
     this.desktop = new DesktopInput(canvas, { onLock: (locked) => this.menu.show(!locked, locked) });
     this.menu = new Menu({ play: () => this.#play(), enterVR: () => this.#enterVR() });
-    this.gorillas = new Gorillas(this.scene, MAX_PLAYERS);
-    this.slot = this.gorillas.acquire(settings.get().color);
     this.network = new Network({
       onStatus: () => this.#status(),
       onJoin: (p) => this.#addRemote(p),
@@ -50,12 +48,12 @@ export class Game {
       onLeave: (id) => this.#removeRemote(id),
       onRespawn: () => performance.now() - this.lastRespawn > 1500 && this.respawn(),
     });
-    this.remotes = new Map(); // id -> { slot, tag, player, flags }
+    this.remotes = new Map(); // id -> { model, tag, player, flags }
     this.vrMenu = new VRMenu(this.rig, this.network, { respawn: () => this.respawn(), exit: () => renderer.xr.getSession()?.end() });
 
     settings.onChange((s, changed) => {
       if ('volume' in changed) this.sound.setVolume(s.volume);
-      if ('color' in changed) this.gorillas.setColor(this.slot, s.color);
+      if ('color' in changed) this.model?.setColor(s.color);
       if ('room' in changed && this.network.profile && s.room !== this.network.profile.room) this.network.connect(s);
       else if ('name' in changed || 'color' in changed) this.network.setProfile(s);
     });
@@ -68,9 +66,12 @@ export class Game {
   }
 
   /** Build the map and start the loop. */
-  start() {
+  async start() {
+    const modelReady = loadPlayerModel();
     const data = buildWorld();
     this.scene.add(createWorldView(data));
+    await modelReady;
+    this.model = new PlayerModel(this.scene, settings.get().color, false);
     this.lastRespawn = performance.now();
     this.player = new Player(data.collision, (...touch) => this.#touch(...touch));
     this.deltas = [];
@@ -90,16 +91,28 @@ export class Game {
   }
 
   async #enterVR() {
+    if (this.requesting) return;
+    this.requesting = true;
     this.sound.start();
-    this.menu.note('');
+    this.menu.note('Starting VR…');
+    let session = null;
     try {
-      const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking'] });
-      // 72 Hz is what Quest 2 can hold; Quest 3 has headroom for 90.
-      const wanted = /Quest 3/.test(navigator.userAgent) ? 90 : 72;
-      if (session.supportedFrameRates?.includes(wanted)) await session.updateTargetFrameRate(wanted).catch(() => {});
+      await this.session?.end().catch(() => {}); // a start that never got as far as drawing still holds the headset
+      session = this.session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking'] });
+      session.addEventListener('end', () => this.session === session && (this.session = null));
+      this.requesting = false; // from here on, pressing the button again restarts
       await this.renderer.xr.setSession(session);
+      this.menu.note('');
+      // 72 Hz is what Quest 2 can hold; Quest 3 has headroom for 90. Headsets may only settle this once frames are
+      // flowing, so waiting for it before setSession would deadlock.
+      const wanted = /Quest 3/.test(navigator.userAgent) ? 90 : 72;
+      if (session.supportedFrameRates?.includes(wanted)) session.updateTargetFrameRate(wanted).catch(() => {});
     } catch (error) {
+      if (session && session !== this.session) return; // replaced by a newer attempt
       this.menu.note(`Could not start VR: ${error.message}`);
+      await session?.end().catch(() => {});
+    } finally {
+      this.requesting = false;
     }
   }
 
@@ -132,7 +145,8 @@ export class Game {
    * one step computed from that frame's own tracking: no interpolation and no added latency.
    */
   #steps(time) {
-    const elapsed = time - (this.lastTime ?? time);
+    // Headset frames may run on another clock than page frames, so switching between them can jump either way.
+    const elapsed = Math.min(250, Math.max(0, time - (this.lastTime ?? time)));
     this.lastTime = time;
     this.deltas.push(elapsed);
     if (this.deltas.length === 45) {
@@ -155,13 +169,14 @@ export class Game {
     const dt = steps * loco.dt;
     const space = frame && renderer.xr.isPresenting && renderer.xr.getReferenceSpace();
 
-    if (space) this.vrInput.read(frame, space, tracked);
+    let headTracked = true;
+    if (space) headTracked = this.vrInput.read(frame, space, tracked);
     else desktop.read(dt, tracked);
-    if (this.rebase) {
+    if (this.rebase && headTracked) {
       this.rebase = false;
       player.rebase();
     }
-    if (space) this.#vrControls(dt);
+    if (space) this.#vrControls(dt, headTracked);
     else player.turn(desktop.takeYaw());
 
     const speedBefore = player.body.velocity.length(), touching = player.pose.flags;
@@ -177,7 +192,7 @@ export class Game {
       this.camera.position.copy(tracked.head.p);
       this.camera.quaternion.copy(tracked.head.q);
     }
-    this.gorillas.setPose(this.slot, pose, false);
+    this.model.setPose(pose);
 
     const now = performance.now();
     this.network.sendPose(pose, now);
@@ -186,11 +201,13 @@ export class Game {
     renderer.render(this.scene, this.camera);
   }
 
-  #vrControls(dt) {
+  #vrControls(dt, headTracked) {
     const { tracked } = this.player, [left, right] = tracked.hands;
     const menuDown = left.menu || right.menu;
-    if ((menuDown && !this.menuDown) || this.openMenu) this.vrMenu.toggle(this.vrMenu.open ? null : tracked.head);
-    this.openMenu = false;
+    if (headTracked && ((menuDown && !this.menuDown) || this.openMenu)) {
+      this.vrMenu.toggle(this.vrMenu.open ? null : tracked.head);
+      this.openMenu = false;
+    }
     this.menuDown = menuDown;
     this.rig.updateMatrixWorld();
     this.vrMenu.update(tracked.hands);
@@ -214,9 +231,7 @@ export class Game {
   }
 
   #addRemote(player) {
-    const slot = this.gorillas.acquire(player.color);
-    if (slot === undefined) return;
-    this.remotes.set(player.id, { slot, player, flags: 0, tag: this.#tag(player.name) });
+    this.remotes.set(player.id, { model: new PlayerModel(this.scene, player.color), player, flags: 0, tag: this.#tag(player.name) });
     this.#status();
   }
 
@@ -236,7 +251,7 @@ export class Game {
   #updateRemote(player) {
     const remote = this.remotes.get(player.id);
     if (!remote) return;
-    this.gorillas.setColor(remote.slot, player.color);
+    remote.model.setColor(player.color);
     this.#dropTag(remote.tag);
     remote.tag = this.#tag(player.name);
   }
@@ -245,7 +260,7 @@ export class Game {
     const remote = this.remotes.get(id);
     if (!remote) return;
     this.remotes.delete(id);
-    this.gorillas.release(remote.slot);
+    remote.model.dispose();
     this.#dropTag(remote.tag);
     this.#status();
   }
@@ -254,7 +269,7 @@ export class Game {
     for (const remote of this.remotes.values()) {
       const pose = remote.player.buffer.sample(time);
       if (!pose) continue;
-      this.gorillas.setPose(remote.slot, pose);
+      remote.model.setPose(pose);
       const [head, ...hands] = pose.parts;
       remote.tag.visible = true;
       remote.tag.position.copy(head.p).y += 0.32;

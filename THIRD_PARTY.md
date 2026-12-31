@@ -27,3 +27,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ```
+
+`client/src/assets/player.glb` is converted from "Capuchin REMAKE Player Model" (`CapuchinRemakePlayerModel.fbx`), supplied by
+the project owner. The download contained no author or license information.

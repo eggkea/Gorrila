@@ -1,151 +1,144 @@
-import {
-  BoxGeometry, BufferAttribute, CanvasTexture, Color, CylinderGeometry, InstancedMesh, LatheGeometry, Matrix4, MeshLambertMaterial, Quaternion,
-  SphereGeometry, Sprite, SpriteMaterial, SRGBColorSpace, Vector2, Vector3,
-} from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Bone, CanvasTexture, Matrix4, Quaternion, Skeleton, SkinnedMesh, Sprite, SpriteMaterial, SRGBColorSpace, MeshLambertMaterial, Vector3 } from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import modelUrl from '../assets/player.glb?url';
 import { headingOf } from './Player.js';
 
-// One torso, one head, two arms, nothing else. Every player is drawn from the same six instanced meshes, so the
-// whole room costs six draw calls.
+// One torso, one head, two arms, no legs. The arms are solved from the tracked hands every frame, so there are no
+// animations: each bone gets its world matrix directly.
 const UP = new Vector3(0, 1, 0);
 const ONE = new Vector3(1, 1, 1);
-const HIDDEN = new Matrix4().makeScale(0, 0, 0);
-const TORSO_DROP = 0.3;
-const SEGMENT = 0.33; // upper arm and forearm; both stretch if the reach is longer
+const PALM = 0.05; // wrist to the middle of the palm, which is where the tracked hand is
+const BACK = 0.04; // the neck sits a little behind the eyes
 
-const m = new Matrix4();
+// The model rests in a T-pose with thumbs up and palms forward. A WebXR grip has its thumb along -Z, the arm along
+// +Y and the back of the hand outward, for both hands.
+const REST_TO_GRIP = [-1, 1].map((out) => {
+  const rest = new Matrix4().makeBasis(new Vector3(out, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, out));
+  const fingers = new Vector3(0, -1, 0), thumb = new Vector3(0, 0, -1);
+  const grip = new Matrix4().makeBasis(fingers, thumb, fingers.clone().cross(thumb));
+  return new Quaternion().setFromRotationMatrix(grip.multiply(rest.transpose()));
+});
+
 const q = new Quaternion();
-const scale = new Vector3();
-const torso = new Vector3();
 const shoulder = new Vector3();
 const elbow = new Vector3();
+const wrist = new Vector3();
 const pole = new Vector3();
 const along = new Vector3();
-const color = new Color();
+const side3 = new Vector3();
+const position = new Vector3();
+const stretch = new Vector3();
+const basis = new Matrix4();
+const restBasis = new Matrix4();
 
-const paint = (geometry, value) => {
-  const n = geometry.getAttribute('position').count, colors = new Float32Array(n * 3), c = new Color(value);
-  for (let i = 0; i < n; i++) c.toArray(colors, i * 3);
-  geometry.setAttribute('color', new BufferAttribute(colors, 3));
-  return geometry;
-};
-const ball = (r, at, stretch = [1, 1, 1], value = 0xffffff) => paint(new SphereGeometry(r, r > 0.1 ? 14 : 8, r > 0.1 ? 10 : 6).scale(...stretch).translate(...at), value);
-const limb = (from, to) => mergeGeometries([
-  paint(new CylinderGeometry(to, from, 1, 10, 1, true).translate(0, 0.5, 0), 0xffffff),
-  ball(from, [0, 0, 0], [1, 1 / SEGMENT, 1]), // round once squashed to segment length
-]);
+let asset = null;
 
-function geometries() {
-  const profile = [[0, -0.21], [0.1, -0.2], [0.15, -0.14], [0.175, -0.04], [0.19, 0.06], [0.17, 0.14], [0.09, 0.2], [0, 0.21]];
-  return {
-    torso: mergeGeometries([
-      paint(new LatheGeometry(profile.map(([x, y]) => new Vector2(x, y)), 18).scale(1, 1, 0.85), 0xffffff),
-      ball(0.13, [0, 0.03, -0.075], [1, 1.05, 0.72], 0x8c8c8c),
-    ]),
-    head: mergeGeometries([
-      ball(0.145, [0, 0.02, 0.01], [1, 1.08, 1.02]),
-      ball(0.05, [-0.142, 0.0, 0.01], [0.6, 1, 1]),
-      ball(0.05, [0.142, 0.0, 0.01], [0.6, 1, 1]),
-    ]),
-    face: mergeGeometries([
-      ball(0.105, [0, 0.03, -0.068], [1, 0.72, 0.85], 0x3a3230),
-      ball(0.085, [0, -0.06, -0.09], [1.05, 0.7, 0.9], 0x4b403c),
-      ...[-0.042, 0.042].flatMap((x) => [ball(0.026, [x, 0.045, -0.142], [1, 1.15, 0.6], 0xffffff), ball(0.013, [x, 0.045, -0.157], [1, 1.1, 0.5], 0x101010)]),
-      paint(new BoxGeometry(0.075, 0.008, 0.01).translate(0, -0.075, -0.166), 0x1b1614),
-    ]),
-    upper: limb(0.068, 0.058),
-    fore: limb(0.066, 0.05),
-    hand: mergeGeometries([
-      ball(0.056, [0, 0, 0], [0.8, 0.95, 1.05]),
-      ...[-0.03, 0, 0.03].map((y) => ball(0.024, [0, y, -0.05], [0.95, 0.85, 1.5], 0x8c8c8c)),
-    ]),
+/** Load the model once; every player shares its geometry and textures. */
+export async function loadPlayerModel() {
+  const { scene } = await new GLTFLoader().loadAsync(modelUrl);
+  const meshes = [];
+  scene.updateMatrixWorld(true);
+  scene.traverse((o) => o.isSkinnedMesh && meshes.push(o));
+  const { bones } = meshes[0].skeleton;
+  const pivots = Object.fromEntries(bones.map((b) => [b.name, new Vector3().setFromMatrixPosition(b.matrixWorld)]));
+  asset = {
+    names: bones.map((b) => b.name),
+    pivots,
+    inverses: bones.map((b) => new Matrix4().makeTranslation(pivots[b.name].clone().negate())),
+    parts: meshes.map((m) => ({ geometry: m.geometry, tinted: m.material.name === 'fur', material: new MeshLambertMaterial({ map: m.material.map }) })),
+    arms: ['L', 'R'].map((s) => {
+      const [upper, fore, hand] = ['upper', 'fore', 'hand'].map((n) => pivots[n + s]);
+      return { upper, fore, hand, upperLength: upper.distanceTo(fore), foreLength: fore.distanceTo(hand) };
+    }),
   };
 }
 
-export class Gorillas {
-  constructor(scene, capacity) {
-    const material = new MeshLambertMaterial({ vertexColors: true });
-    this.parts = Object.fromEntries(Object.entries(geometries()).map(([name, geometry]) => {
-      const perPlayer = ['upper', 'fore', 'hand'].includes(name) ? 2 : 1;
-      const mesh = new InstancedMesh(geometry, material, capacity * perPlayer);
-      mesh.frustumCulled = false;
-      for (let i = 0; i < mesh.count; i++) {
-        mesh.setMatrixAt(i, HIDDEN);
-        if (name !== 'face') mesh.setColorAt(i, color.set(0xffffff));
-      }
-      scene.add(mesh);
-      return [name, mesh];
-    }));
-    this.free = Array.from({ length: capacity }, (_, i) => capacity - 1 - i);
-  }
-
-  /** Reserve a body. Returns its slot, or undefined when full. */
-  acquire(hex) {
-    const slot = this.free.pop();
-    if (slot !== undefined) this.setColor(slot, hex);
-    return slot;
-  }
-
-  release(slot) {
-    this.hide(slot);
-    this.free.push(slot);
-  }
-
-  hide(slot) {
-    for (const name in this.parts) this.#each(name, slot, (mesh, i) => mesh.setMatrixAt(i, HIDDEN));
-  }
-
-  setColor(slot, hex) {
-    color.set(hex);
-    for (const name in this.parts) {
-      if (name === 'face') continue;
-      this.#each(name, slot, (mesh, i) => mesh.setColorAt(i, color));
-      this.parts[name].instanceColor.needsUpdate = true;
-    }
-  }
-
-  #each(name, slot, fn) {
-    const mesh = this.parts[name], per = mesh.count / this.parts.torso.count;
-    for (let i = 0; i < per; i++) fn(mesh, slot * per + i);
-    mesh.instanceMatrix.needsUpdate = true;
-  }
+export class PlayerModel {
+  #bones = {};
 
   /** @param showHead false for the local player, whose camera is inside it */
-  setPose(slot, pose, showHead = true) {
-    const [head, ...hands] = pose.parts;
-    const { parts } = this;
-    const headMatrix = showHead ? m.compose(head.p, head.q, ONE) : HIDDEN;
-    parts.head.setMatrixAt(slot, headMatrix);
-    parts.face.setMatrixAt(slot, headMatrix);
+  constructor(scene, color, showHead = true) {
+    this.scene = scene;
+    this.showHead = showHead;
+    const bones = asset.names.map((name) => {
+      const bone = new Bone();
+      bone.matrixAutoUpdate = bone.matrixWorldAutoUpdate = false;
+      return (this.#bones[name] = bone);
+    });
+    const skeleton = (this.skeleton = new Skeleton(bones, asset.inverses));
+    this.meshes = asset.parts.map(({ geometry, material, tinted }) => {
+      const mesh = new SkinnedMesh(geometry, tinted ? material.clone() : material);
+      mesh.bind(skeleton, new Matrix4());
+      mesh.frustumCulled = false;
+      mesh.visible = false; // until the first pose
+      if (tinted) this.fur = mesh.material;
+      scene.add(mesh);
+      return mesh;
+    });
+    this.setColor(color);
+  }
+
+  setColor(hex) {
+    this.fur.color.set(hex);
+  }
+
+  dispose() {
+    this.scene.remove(...this.meshes);
+    this.skeleton.dispose();
+    this.fur.dispose();
+  }
+
+  setPose({ parts: [head, ...hands] }) {
+    const bones = this.#bones, { pivots, arms } = asset;
+    for (const mesh of this.meshes) mesh.visible = true;
 
     const heading = headingOf(head.q), sin = Math.sin(heading), cos = Math.cos(heading);
-    torso.set(head.p.x + sin * 0.06, head.p.y - TORSO_DROP, head.p.z + cos * 0.06);
-    parts.torso.setMatrixAt(slot, m.compose(torso, q.setFromAxisAngle(UP, heading), ONE));
+    position.set(sin * BACK, 0, cos * BACK).add(head.p);
+    const torso = bones.torso.matrixWorld.compose(position, q.setFromAxisAngle(UP, heading), ONE);
+    bones.head.matrixWorld.compose(position, head.q, ONE);
+    if (!this.showHead) bones.head.matrixWorld.scale(stretch.setScalar(1e-4));
 
     hands.forEach((hand, side) => {
-      const out = side ? 1 : -1, i = slot * 2 + side;
-      shoulder.set(torso.x + cos * out * 0.17, torso.y + 0.11, torso.z - sin * out * 0.17);
-      along.subVectors(hand.p, shoulder);
+      const out = side ? 1 : -1, s = side ? 'R' : 'L', arm = arms[side];
+      q.multiplyQuaternions(hand.q, REST_TO_GRIP[side]);
+      wrist.set(-out * PALM, 0, 0).applyQuaternion(q).add(hand.p);
+      bones['hand' + s].matrixWorld.compose(wrist, q, ONE);
+
+      shoulder.subVectors(arm.upper, pivots.torso).applyMatrix4(torso);
+      along.subVectors(wrist, shoulder);
       const reach = Math.max(0.01, along.length());
-      const length = Math.max(SEGMENT, reach / 1.96);
       along.divideScalar(reach);
+      // Both segments grow together when the hand is out of reach.
+      const k = Math.max(1, reach / ((arm.upperLength + arm.foreLength) * 0.99));
+      const a = arm.upperLength * k, c = arm.foreLength * k;
       // Elbow bends out, down and back, whatever part of that is perpendicular to the arm.
       pole.set(cos * out * 0.6 + sin * 0.5, -0.6, -sin * out * 0.6 + cos * 0.5);
       pole.addScaledVector(along, -pole.dot(along)).normalize();
-      elbow.copy(shoulder).addScaledVector(along, reach / 2).addScaledVector(pole, Math.sqrt(Math.max(0, length * length - (reach * reach) / 4)));
-      parts.upper.setMatrixAt(i, segment(shoulder, elbow));
-      parts.fore.setMatrixAt(i, segment(elbow, hand.p));
-      parts.hand.setMatrixAt(i, m.compose(hand.p, hand.q, ONE));
+      const x = (a * a - c * c + reach * reach) / (2 * reach);
+      elbow.copy(shoulder).addScaledVector(along, x).addScaledVector(pole, Math.sqrt(Math.max(0, a * a - x * x)));
+      segment(bones['upper' + s].matrixWorld, arm.upper, arm.fore, shoulder, elbow);
+      segment(bones['fore' + s].matrixWorld, arm.fore, arm.hand, elbow, wrist);
     });
-    for (const name in parts) parts[name].instanceMatrix.needsUpdate = true;
   }
 }
 
-function segment(from, to) {
+/** Orthonormal frame with X along `direction` and Z as close to `toward` as possible. */
+function frame(out, direction, toward) {
+  side3.copy(toward).addScaledVector(direction, -toward.dot(direction)).normalize();
+  return out.makeBasis(direction, position.crossVectors(side3, direction), side3);
+}
+
+const REST_POLE = new Vector3(0, 0, 1); // resting elbows point backward
+
+/** Take a limb from its rest line restFrom-restTo to from-to, stretching it along its length only. */
+function segment(matrix, restFrom, restTo, from, to) {
+  along.subVectors(restTo, restFrom);
+  const restLength = along.length();
+  frame(restBasis, along.divideScalar(restLength), REST_POLE).transpose();
   along.subVectors(to, from);
   const length = Math.max(0.01, along.length());
-  q.setFromUnitVectors(UP, along.divideScalar(length));
-  return m.compose(from, q, scale.set(1, length, 1));
+  frame(basis, along.divideScalar(length), pole).scale(stretch.set(length / restLength, 1, 1));
+  matrix.multiplyMatrices(basis, restBasis).setPosition(from);
 }
 
 export function nameTag(name) {
