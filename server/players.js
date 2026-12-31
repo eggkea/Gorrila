@@ -1,3 +1,4 @@
+import { freshBody } from './combat.js';
 import { BOUNDS, POSE_BYTES, SPAWN, cleanColor, cleanName, readPose } from '../shared/protocol.js';
 
 const MAX_REACH = 1.7; // arm clamp 1.5 m plus slack
@@ -28,6 +29,9 @@ export class Player {
     this.id = id;
     this.socket = socket;
     this.lastHead = null;
+    this.lastHands = null;
+    this.body = freshBody(performance.now());
+    this.kills = 0;
     this.poseTime = 0;
     this.pose = Buffer.alloc(POSE_BYTES);
     this.fresh = false; // has a pose not yet sent to the room
@@ -40,14 +44,16 @@ export class Player {
   }
 
   get info() {
-    return { id: this.id, name: this.name, color: this.color };
+    return { id: this.id, name: this.name, color: this.color, kills: this.kills, cuts: this.body.cuts, dead: this.body.dead };
   }
 
   /** Store a binary pose if it is plausible. */
   acceptPose(data, now) {
+    if (this.body.dead) return true; // a corpse stays put, whatever its player's hands do
     const pose = readPose(new DataView(data.buffer, data.byteOffset, data.byteLength), 0, scratch);
     if (!validPose(pose, this.lastHead, (now - this.poseTime) / 1000)) return false;
     this.lastHead = { ...pose.parts[0].p };
+    this.lastHands = [{ ...pose.parts[1].p }, { ...pose.parts[2].p }];
     this.poseTime = now;
     data.copy(this.pose);
     this.fresh = true;

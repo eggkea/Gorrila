@@ -42,7 +42,7 @@ test('the ground is solid everywhere and spawn is clear', () => {
 });
 
 // Wild arm flailing from many places on the real map: the head must never end up inside anything.
-const spots = [[0, 9], [-20.75, 22.5], [3, -26], [24, -10], [12, 9], [0, -3], [-14, -8], [26, 2]];
+const spots = [[0, 9], [-20.75, 22.5], [3, -26], [24, -10], [12, 9], [0, 0], [-14, -8], [26, 2]];
 for (const [index, [x, z]] of spots.entries()) {
   test(`no clipping while flailing near ${x},${z}`, () => {
     const start = new Vector3(x, groundHeight(x, z) - 1.6 + (index === 2 || index === 4 ? 0.9 : 1.2), z);
@@ -119,4 +119,12 @@ test('a map tree can be climbed hand over hand on its shelf mushrooms', () => {
   new Sim(world, perch(holds[0]).sub(headLocal), pose).run(HALF * (holds.length - 1), (s) => (top = Math.max(top, s.loco.head.y)));
   const climbed = top - perch(holds[0]).y;
   assert.ok(climbed > 4, `climbed ${climbed.toFixed(2)} m of ${(holds.at(-1).grip.y - holds[0].grip.y).toFixed(2)}`);
+});
+
+test('every weapon has a model', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { WEAPONS } = await import('../shared/weapons.js');
+  const glb = readFileSync(new URL('../client/src/assets/weapons.glb', import.meta.url));
+  const names = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12))).nodes.map((n) => n.name);
+  assert.deepEqual(WEAPONS.map((w) => w.mesh).filter((n) => !names.includes(n)), []);
 });

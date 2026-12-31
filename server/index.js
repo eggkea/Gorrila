@@ -6,7 +6,7 @@ import { WebSocketServer } from 'ws';
 import { POSE_BYTES, POSE_RATE } from '../shared/protocol.js';
 import { Rooms, send } from './rooms.js';
 
-const MAX_MESSAGES_PER_SECOND = 60;
+const MAX_MESSAGES_PER_SECOND = 120; // 20 poses plus shots and hits
 const JOIN_TIMEOUT = 10_000;
 const HEARTBEAT = 15_000;
 const MAX_CONNECTIONS = 500;
@@ -63,7 +63,7 @@ export function attachGameServer(http, { allowedOrigins = [] } = {}) {
       } else if (msg?.t === 'profile' && seat) {
         seat.player.setProfile(msg.name, msg.color);
         seat.room.broadcast({ t: 'profile', player: seat.player.info }, seat.player);
-      }
+      } else if (seat && msg) seat.room.combat.handle(seat.player, msg, now);
     });
   });
 

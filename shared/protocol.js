@@ -7,7 +7,7 @@ export const SNAPSHOT_ENTRY = 2 + POSE_BYTES; // id u8 + pose age in ms u8 + pos
 const POSITION_SCALE = 500; // 2 mm steps, +-65 m
 const ROTATION_SCALE = 32767;
 
-export const SPAWN = { x: 0, z: 9, radius: 3 };
+export const SPAWN = { x: 0, z: 0.4, radius: 1.2 }; // inside the stump
 export const BOUNDS = { radius: 47, minY: -6, maxY: 45 };
 
 export const COLORS = [0xff5a3c, 0xffa62b, 0xffe14d, 0x6fdc5b, 0x2ec4b6, 0x3fa7ff, 0x7a6bff, 0xff6fb5, 0xf2f2f2, 0x6b4a34];

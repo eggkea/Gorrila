@@ -4,6 +4,7 @@ import {
   SphereGeometry, SRGBColorSpace, Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { HOMES, STUMP } from '../../../shared/weapons.js';
 import { CollisionWorld } from './Collision.js';
 
 // The map is generated from a fixed seed so every client builds the same one. What you see is exactly what you
@@ -23,6 +24,9 @@ const smooth = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 const wave = (x, z) => Math.sin(x * 0.17 + 1.3) * Math.cos(z * 0.21) + 0.5 * Math.sin(x * 0.41 + z * 0.33) + 0.25 * Math.sin(z * 0.83 - x * 0.57);
+
+/** The room computer against the stump's back wall. Keyboard and screen are drawn by Computer.js. */
+export const COMPUTER = { keyboard: [0, 0.47, -1.93], tilt: -0.95, screen: [0, 0.98, -2.27], screenSize: [0.92, 0.575] };
 
 const MESA = { x: 24, z: -12, r: 7.5, h: 4.4 };
 
@@ -139,11 +143,11 @@ function terrain(b) {
     e.set(p[i + 6] - p[i], p[i + 7] - p[i + 1], p[i + 8] - p[i + 2]);
     if (n.cross(e).normalize().y < 0.74) return 0xa08f78;
     const x = p[i], z = p[i + 2];
-    if (Math.hypot(x - SPAWN_PATCH.x, z - SPAWN_PATCH.z) + wave(x * 3, z * 3) < 5) return 0xc9a56a;
+    if (Math.hypot(x - SPAWN_PATCH.x, z - SPAWN_PATCH.z) + wave(x * 3, z * 3) < 7) return 0xc9a56a;
     return wave(x * 1.4 + 9, z * 1.4) > 0.5 ? 0x8fcf57 : 0x74bb4c;
   }, { material: 'grass', jitter: 0.05 });
 }
-const SPAWN_PATCH = { x: 0, z: 9 };
+const SPAWN_PATCH = { x: 0, z: 0 };
 
 function tree(b, x, z, { height = 12, radius = 0.6, decks = [], shelves = true, branches = 7 }) {
   const y0 = groundHeight(x, z);
@@ -257,6 +261,83 @@ function pillar(b, x, z, height, radius = 0.6) {
   b.box([radius * 2.5, 0.25, radius * 2.5], v3(x, y + height + 0.1, z), [0, rnd(0, 1), 0], 0xb7b2a2);
 }
 
+/** Closed solid between two radii over an arc. outer(y, angle) and top(angle) may vary. */
+function arc(from, to, inner, outer, bottom, top) {
+  const n = Math.max(2, Math.ceil((to - from) / 0.16)), rows = 7, pos = [];
+  const at = (i, j, k) => {
+    const a = from + ((to - from) * i) / n, y = bottom + (top(a) - bottom) * (j / rows) ** 1.4, r = k ? outer(y, a) : inner;
+    return v3(Math.cos(a) * r, y, Math.sin(a) * r);
+  };
+  const quad = (a, b, c, d) => pos.push(...a, ...c, ...b, ...a, ...d, ...c);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < rows; j++) {
+      quad(at(i, j, 1), at(i + 1, j, 1), at(i + 1, j + 1, 1), at(i, j + 1, 1));
+      quad(at(i, j, 0), at(i, j + 1, 0), at(i + 1, j + 1, 0), at(i + 1, j, 0));
+    }
+    quad(at(i, rows, 0), at(i, rows, 1), at(i + 1, rows, 1), at(i + 1, rows, 0));
+    quad(at(i, 0, 0), at(i + 1, 0, 0), at(i + 1, 0, 1), at(i, 0, 1));
+  }
+  for (let j = 0; j < rows; j++) {
+    quad(at(n, j, 0), at(n, j + 1, 0), at(n, j + 1, 1), at(n, j, 1));
+    quad(at(0, j, 0), at(0, j, 1), at(0, j + 1, 1), at(0, j + 1, 0));
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  return g;
+}
+
+function shelf(b, x, y, z, radius = 0.36) {
+  const g = new CylinderGeometry(radius, radius * 0.65, 0.13, 9);
+  g.translate(x, y, z);
+  b.add(g, (p, i) => (Math.min(p[i + 1], p[i + 4], p[i + 7]) > y ? 0xe8743b : 0xf3dfb6), { material: 'wood' });
+}
+
+/** The hollow stump everyone starts in: two doorways, growth rings on the floor, a computer desk, an open top. */
+function stump(b) {
+  const { inner, outer, height, doors, doorHalf, doorHeight, floor } = STUMP;
+  const rim = (a) => height + 0.22 * Math.sin(a * 5) + 0.14 * Math.sin(a * 11 + 1);
+  const bark = (y, a) => outer + 0.85 * Math.exp(-Math.max(0, y) * 2) * (0.55 + 0.45 * Math.sin(a * 9)) + 0.07 * Math.sin(a * 23);
+  const color = (p, i) => {
+    const r = Math.max(Math.hypot(p[i], p[i + 2]), Math.hypot(p[i + 3], p[i + 5]), Math.hypot(p[i + 6], p[i + 8]));
+    if (r < inner + 0.01) return 0xb98350;
+    return Math.min(p[i + 1], p[i + 4], p[i + 7]) > height - 0.5 && Math.min(Math.hypot(p[i], p[i + 2]), Math.hypot(p[i + 3], p[i + 5]), Math.hypot(p[i + 6], p[i + 8])) < inner + 0.01 ? 0xe2bd84 : BARK;
+  };
+  const [right, left] = doors, turn = Math.PI * 2;
+  b.add(arc(right + doorHalf, left - doorHalf, inner, bark, -0.5, rim), color, { material: 'wood' });
+  b.add(arc(left + doorHalf, right - doorHalf + turn, inner, bark, -0.5, rim), color, { material: 'wood' });
+  for (const d of doors) b.add(arc(d - doorHalf, d + doorHalf, inner, bark, doorHeight, rim), color, { material: 'wood' });
+  for (let ring = 0; ring < 6; ring++) {
+    const r0 = Math.max(0.01, (ring * (inner + 0.1)) / 6), r1 = ((ring + 1) * (inner + 0.1)) / 6;
+    b.add(arc(0, turn, r0, () => r1, -0.3, () => floor), ring % 2 ? 0xc99a62 : 0xe0b97f, { material: 'wood', jitter: 0.05 });
+  }
+  for (let i = 0; i < 7; i++) {
+    const a = i % 2 ? 1.33 : 1.8, y = 0.55 + i * 0.42;
+    shelf(b, Math.cos(a) * (inner - 0.06), y, Math.sin(a) * (inner - 0.06));
+    for (const o of [3.55, 5.85]) {
+      const c = o + (i % 2 ? 0.07 : -0.07);
+      shelf(b, Math.cos(c) * (bark(y, c) + 0.05), y, Math.sin(c) * (bark(y, c) + 0.05));
+    }
+  }
+
+  const [kx, ky, kz] = COMPUTER.keyboard, { tilt } = COMPUTER, [sx, sy, sz] = COMPUTER.screen, [sw, sh] = COMPUTER.screenSize;
+  const sunk = v3(0, 0, -0.065).applyEuler(new Euler(tilt, 0, 0));
+  b.box([1.3, 0.09, 0.72], v3(0, 0.36, -2.28), [0, 0, 0], PLANK, { material: 'wood' });
+  for (const x of [-0.55, 0.55]) b.box([0.12, 0.32, 0.5], v3(x, 0.17, -2.28), [0, 0, 0], BARK, { material: 'wood' });
+  b.box([0.82, 0.34, 0.07], v3(kx, ky + sunk.y, kz + sunk.z), [tilt, 0, 0], 0xcfc6ae, { jitter: 0.02 });
+  b.box([sw + 0.12, sh + 0.12, 0.3], v3(sx, sy, sz - 0.156), [0, 0, 0], 0xcfc6ae, { jitter: 0.02 });
+  b.box([0.3, 0.32, 0.22], v3(0, 0.52, -2.45), [0, 0, 0], 0xb5ab92, { jitter: 0.02 });
+}
+
+/** A low stone for every weapon to stand on. */
+function plinths(b) {
+  for (const { x, z, angle } of HOMES) {
+    const y = groundHeight(x, z), g = new CylinderGeometry(0.17, 0.23, 0.62, 7);
+    g.rotateY(-angle);
+    g.translate(x, y + 0.05, z);
+    b.add(g, STONE);
+  }
+}
+
 /** Pure geometry, so it can be tested without a browser. */
 export function buildWorld() {
   seed = 20261;
@@ -336,7 +417,7 @@ export function buildWorld() {
   b.add(tube(cave, (i, a) => 2.9 + 0.5 * Math.sin(a * 3 + i * 1.7) + 0.3 * Math.sin(a * 5 - i), 12, 1.75), STONE, { jitter: 0.1 });
 
   [
-    [5, 3.5, 1.2, 0.9, 1.1], [-5.5, 2, 1.5, 1.2, 1.3], [-4, 14, 1, 0.8, 1.2], [6, 13.5, 1.1, 0.7, 1.3], [17, 3, 1.9, 1.7, 1.6], [19.5, 5.5, 1.3, 1, 1.4],
+    [9.4, 2, 1.2, 0.9, 1.1], [-9.6, 1.4, 1.5, 1.2, 1.3], [-4, 14, 1, 0.8, 1.2], [6, 13.5, 1.1, 0.7, 1.3], [17, 3, 1.9, 1.7, 1.6], [19.5, 5.5, 1.3, 1, 1.4],
     [-8, -11, 1.4, 1.1, 1.7], [-6, -13.5, 1, 0.8, 1], [-19, -11, 2.2, 2, 1.9], [-21.5, -8.5, 1.4, 1.2, 1.3], [1, -15, 1.6, 1.4, 1.4], [13, -13, 2, 2.2, 1.8],
     [-28, 2, 2.6, 2.8, 2.3], [-30, 12, 2, 2.2, 2.4], [2, 27, 2.8, 2.6, 2.4], [-2, 30, 2, 1.9, 2.2], [17, 25, 2.2, 2.4, 2], [30, 4, 2.6, 2.8, 2.6],
     [-15, -27, 2.4, 2.6, 2.2], [18, -26, 2.4, 2.2, 2.6], [31, 12, 1.7, 1.5, 1.6], [-3, -24, 1.3, 1.1, 1.4],
@@ -347,6 +428,10 @@ export function buildWorld() {
     const y = groundHeight(x, z);
     b.add(tube([v3(x, y - 0.5, z), v3(x, y + h, z)], () => 0.55, 9), (p, i) => (Math.min(p[i + 1], p[i + 4], p[i + 7]) > y + h - 0.01 ? 0xe2bd84 : BARK), { material: 'wood' });
   });
+
+  // Last, so changing them never reshuffles the forest.
+  stump(b);
+  plinths(b);
 
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(new Float32Array(b.positions), 3));
@@ -488,11 +573,23 @@ export function createWorldView(data) {
   const grass = [];
   while (grass.length < 1300) {
     const x = rnd(-35, 35), z = rnd(-35, 35);
-    if (Math.hypot(x, z) > 35 || Math.hypot(x - SPAWN_PATCH.x, z - SPAWN_PATCH.z) < 5.5 || Math.abs(groundHeight(x + 0.4, z) - groundHeight(x - 0.4, z)) > 0.5) continue;
+    if (Math.hypot(x, z) > 35 || Math.hypot(x - SPAWN_PATCH.x, z - SPAWN_PATCH.z) < 7.5 || Math.abs(groundHeight(x + 0.4, z) - groundHeight(x - 0.4, z)) > 0.5) continue;
     const s = rnd(0.7, 1.4);
     grass.push({ at: v3(x, groundHeight(x, z) - 0.03, z), scale: v3(s, s, s), yaw: rnd(0, 6) });
   }
   view.add(instances(shaded(blade, 0x3f8a35, 0xa9e066), new MeshBasicMaterial({ vertexColors: true, side: DoubleSide }), grass));
+
+  // Flowers around the clearing and across the meadow.
+  const petals = shaded(new ConeGeometry(0.075, 0.05, 6).rotateX(Math.PI).translate(0, 0.27, 0), 0xb0b0b0, 0xffffff);
+  const stem = shaded(new CylinderGeometry(0.008, 0.012, 0.25, 4).translate(0, 0.125, 0), 0x2f6a2a, 0x4f9a3e);
+  const flowers = [];
+  while (flowers.length < 260) {
+    const a = rnd(0, 6.283), r = rnd(7.5, 30), x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (Math.abs(groundHeight(x + 0.4, z) - groundHeight(x - 0.4, z)) > 0.4) continue;
+    const s = rnd(0.7, 1.5);
+    flowers.push({ at: v3(x, groundHeight(x, z) - 0.02, z), scale: v3(s, s, s), yaw: a * 5, color: [0xffffff, 0xffd84d, 0xff8fc4, 0xb48cff][flowers.length % 4] });
+  }
+  view.add(instances(mergeGeometries([petals, stem]), plain, flowers));
 
   // Backdrop forest on the rim, out of reach.
   const pine = mergeGeometries([

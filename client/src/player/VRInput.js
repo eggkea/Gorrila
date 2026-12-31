@@ -2,7 +2,7 @@ import { Quaternion, Vector3 } from 'three';
 
 export const newTracked = () => ({
   head: { p: new Vector3(0, 1.6, 0), q: new Quaternion() },
-  hands: [-0.3, 0.3].map((x) => ({ p: new Vector3(x, 1.2, -0.2), q: new Quaternion(), active: false, trigger: false, menu: false, stick: 0, ray: null })),
+  hands: [-0.3, 0.3].map((x) => ({ p: new Vector3(x, 1.2, -0.2), q: new Quaternion(), active: false, trigger: false, grab: false, menu: false, stick: 0, ray: null })),
 });
 
 const SIDES = { left: 0, right: 1 };
@@ -33,9 +33,10 @@ export class VRInput {
       const ray = source && frame.getPose(source.targetRaySpace, space);
       hand.ray = ray ? copyPose(ray.transform, this.#rays[side]) : null;
 
-      // xr-standard mapping: 0 trigger, 4 A/X, 5 B/Y, axes 2-3 thumbstick. Any of it may be missing.
+      // xr-standard mapping: 0 trigger, 1 grip, 4 A/X, 5 B/Y, axes 2-3 thumbstick. Any of it may be missing.
       const pad = source?.gamepad;
       hand.trigger = Boolean(pad?.buttons[0]?.pressed);
+      hand.grab = Boolean(pad?.buttons[1]?.pressed);
       hand.menu = Boolean(pad?.buttons[4]?.pressed || pad?.buttons[5]?.pressed);
       hand.stick = pad?.axes[2] ?? pad?.axes[0] ?? 0;
     });

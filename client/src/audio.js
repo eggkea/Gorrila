@@ -80,6 +80,44 @@ export class Sound {
     source.start(0, Math.random(), 0.5);
   }
 
+  /** A gunshot: a crack of noise over a falling thump, bigger for bigger guns. */
+  shot(at, { damage, pellets }) {
+    if (!this.#ctx || this.#ctx.state !== 'running') return;
+    const power = Math.min(1, (damage * pellets) / 110), now = this.#ctx.currentTime, out = this.#panner(at, 5);
+    const source = this.#ctx.createBufferSource();
+    source.buffer = this.noise;
+    const filter = this.#filter('lowpass', 5200 - 2200 * power, 0.6);
+    filter.frequency.exponentialRampToValueAtTime(350, now + 0.12 + 0.25 * power);
+    source.connect(filter).connect(this.#envelope(0.7 + 0.5 * power, 0.05 + 0.1 * power)).connect(out);
+    source.start(0, Math.random(), 0.8);
+    this.#tone(150, 38, 0.8 + 0.5 * power, 0.04 + 0.05 * power, out);
+  }
+
+  /** Something going into a body. */
+  flesh(at, blunt) {
+    if (!this.#ctx || this.#ctx.state !== 'running') return;
+    const source = this.#ctx.createBufferSource(), out = this.#panner(at, 2);
+    source.buffer = this.noise;
+    source.playbackRate.value = 0.5 + Math.random() * 0.2;
+    source.connect(this.#filter('lowpass', blunt ? 500 : 1300, 2)).connect(this.#envelope(1, 0.05)).connect(out);
+    source.start(0, Math.random(), 0.4);
+    this.#tone(blunt ? 130 : 210, 60, 0.7, 0.03, out);
+  }
+
+  click(at) {
+    if (!this.#ctx || this.#ctx.state !== 'running') return;
+    this.#tone(1500, 700, 0.35, 0.012, this.#panner(at));
+  }
+
+  #tone(from, to, peak, decay, out) {
+    const osc = this.#ctx.createOscillator(), now = this.#ctx.currentTime;
+    osc.frequency.setValueAtTime(from, now);
+    osc.frequency.exponentialRampToValueAtTime(to, now + decay * 3);
+    osc.connect(this.#envelope(peak, decay)).connect(out);
+    osc.start(now);
+    osc.stop(now + decay * 5);
+  }
+
   #filter(type, frequency, q) {
     const f = this.#ctx.createBiquadFilter();
     f.type = type;
@@ -95,9 +133,9 @@ export class Sound {
     return g;
   }
 
-  #panner({ x, y, z }) {
+  #panner({ x, y, z }, refDistance = 1.2) {
     // equalpower instead of HRTF: a fraction of the cost on Quest 2
-    const p = new PannerNode(this.#ctx, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: 1.2, rolloffFactor: 1.4, positionX: x, positionY: y, positionZ: z });
+    const p = new PannerNode(this.#ctx, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance, rolloffFactor: 1.4, positionX: x, positionY: y, positionZ: z });
     p.connect(this.master);
     return p;
   }

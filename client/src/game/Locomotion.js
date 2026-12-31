@@ -4,13 +4,15 @@ import { GRAVITY, HEAD_RADIUS } from './Physics.js';
 
 // Port of Player.cs from https://github.com/Another-Axiom/GorillaLocomotion
 // Copyright (c) 2021 Another-Axiom, MIT License (see THIRD_PARTY.md).
-// Constants are the values serialized in that repo's Gorilla Rig prefab.
+// Constants are the values serialized in that repo's Gorilla Rig prefab, except for the launch: hands push harder
+// along the ground and lift less, so moving fast does not mean flying high.
 const VELOCITY_WINDOW = 8 / 72; // seconds: 8 samples at the 72 Hz the values were tuned for
 const MAX_ARM_LENGTH = 1.5;
 const UNSTICK_DISTANCE = 1;
 const VELOCITY_LIMIT = 0.4;
-const MAX_JUMP_SPEED = 6.5;
-const JUMP_MULTIPLIER = 1.1;
+const MAX_JUMP_SPEED = 8; // reference 6.5
+const JUMP_MULTIPLIER = 1.45; // reference 1.1
+const LIFT = 0.6; // share of that launch kept when it points up
 const HAND_RADIUS = 0.05;
 const SLIDE_FACTOR = 0.03;
 const SINGLE_HAND_SLIDE = 0.001;
@@ -165,6 +167,7 @@ export class Locomotion {
       const speed = this.average.length();
       if (speed > VELOCITY_LIMIT) {
         body.velocity.copy(this.average).multiplyScalar(Math.min(JUMP_MULTIPLIER, MAX_JUMP_SPEED / speed));
+        if (body.velocity.y > 0) body.velocity.y *= LIFT;
       }
     }
 

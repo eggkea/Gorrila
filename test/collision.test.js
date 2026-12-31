@@ -70,3 +70,12 @@ test('an object overlapped at the start is ignored, others still hit', () => {
   assert.ok(Math.abs(hit.distance - 1.45) < 1e-4);
   assert.ok(Math.abs(hit.normal.x + 1) < 1e-4);
 });
+
+test('a fork answers like the original', () => {
+  const world = boxWorld([{ at: [0, -0.5, 0], size: [10, 1, 10] }]), copy = world.fork();
+  const hit = new Hit();
+  assert.ok(copy.sphereCast(new Vector3(0, 1, 0), 0, new Vector3(0, -1, 0), 2, hit));
+  assert.ok(Math.abs(hit.distance - 1) < 1e-6);
+  assert.ok(copy.contact(new Vector3(0, 0.05, 0), 0.1, hit) > 0.04);
+  assert.notEqual(copy.caches, world.caches);
+});

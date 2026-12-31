@@ -30,3 +30,6 @@ SOFTWARE.
 
 `client/src/assets/player.glb` is converted from "Capuchin REMAKE Player Model" (`CapuchinRemakePlayerModel.fbx`), supplied by
 the project owner. The download contained no author or license information.
+
+`client/src/assets/weapons.glb` is converted from "Weapons Pack" (`weapons-pack-lowpoly-pro.zip`), supplied by the project owner:
+30 models, reduced to at most 760 triangles each. The download contained no author or license information.

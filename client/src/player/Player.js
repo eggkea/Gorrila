@@ -24,6 +24,7 @@ export class Player {
   yaw = 0;
   rotation = new Quaternion();
   tracked = newTracked(); // latest input, rig space
+  lost = [false, false]; // arms that were cut off
   pose = newPose(); // world space, for rendering and the network
   #previous = newTracked();
   #lastTouch = [0, 0];
@@ -88,7 +89,7 @@ export class Player {
     const toWorld = (out, from, to) => out.lerpVectors(from, to, t).applyQuaternion(this.rotation).add(loco.rig);
     toWorld(loco.head, was.head.p, tracked.head.p);
     tracked.hands.forEach((hand, i) => {
-      loco.hands[i].active = hand.active;
+      loco.hands[i].active = hand.active && !this.lost[i];
       toWorld(loco.hands[i].target, was.hands[i].p, hand.p);
     });
   }

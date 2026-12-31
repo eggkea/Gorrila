@@ -1,7 +1,7 @@
 import { Vector3 } from 'three';
 import { Hit } from './Collision.js';
 
-export const GRAVITY = 9.8;
+export const GRAVITY = 12; // the reference uses 9.8; heavier keeps pushes from turning into long floaty jumps
 export const HEAD_RADIUS = 0.15;
 const BODY_RADIUS = 0.15;
 const FRICTION = 0.6; // PhysX default; the reference rig assigns no physic material

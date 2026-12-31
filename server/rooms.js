@@ -1,4 +1,5 @@
 import { MAX_PLAYERS, SNAPSHOT_ENTRY, SNAPSHOT_HEADER, cleanRoom } from '../shared/protocol.js';
+import { Combat } from './combat.js';
 import { Player } from './players.js';
 
 const MAX_ROOMS = 200;
@@ -30,7 +31,10 @@ export class Rooms {
   }
 
   tick(now) {
-    for (const room of this.rooms.values()) room.sendSnapshot(now);
+    for (const room of this.rooms.values()) {
+      room.combat.tick(now);
+      room.sendSnapshot(now);
+    }
   }
 
   get playerCount() {
@@ -42,6 +46,7 @@ export class Rooms {
 
 class Room {
   players = new Map();
+  combat = new Combat(this);
 
   constructor(name) {
     this.name = name;
@@ -51,13 +56,14 @@ class Room {
     let id = 0;
     while (this.players.has(id)) id++;
     const player = new Player(id, socket, profile);
-    send(socket, { t: 'welcome', id, room: this.name, players: [...this.players.values()].map((p) => p.info) });
+    send(socket, { t: 'welcome', id, room: this.name, players: [...this.players.values()].map((p) => p.info), weapons: this.combat.state });
     this.broadcast({ t: 'join', player: player.info });
     this.players.set(id, player);
     return player;
   }
 
   remove(player) {
+    this.combat.release(player);
     this.players.delete(player.id);
     this.broadcast({ t: 'leave', id: player.id });
   }

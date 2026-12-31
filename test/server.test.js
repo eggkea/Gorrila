@@ -68,7 +68,7 @@ test('players see each other join, move, change profile and leave', async (t) =>
   await a.until('welcome');
   const b = new Client(port, { room: 'TEST', name: 'Bo', color: -5 });
   const welcome = await b.until('welcome');
-  assert.deepEqual(welcome.players, [{ id: 0, name: 'Ada', color: 0x112233 }]);
+  assert.deepEqual(welcome.players, [{ id: 0, name: 'Ada', color: 0x112233, kills: 0, cuts: [0, 0], dead: false }]);
   assert.equal((await a.until('join')).player.name, 'Bo');
   const other = new Client(port, { room: 'OTHER', name: 'Cy' });
   await other.until('welcome');
@@ -100,4 +100,76 @@ test('a full public room overflows, a full private room refuses', async () => {
   assert.equal(rooms.join('PUBLIC', socket, {}).room.name, 'PUBLIC2');
   for (let i = 0; i < 10; i++) rooms.join('MINE', socket, {});
   assert.equal(rooms.join('MINE', socket, {}), null);
+});
+
+test('weapons, damage, dismemberment, death and respawn are decided by the server', async () => {
+  const { Rooms } = await import('../server/rooms.js');
+  const { HOMES, PART, WEAPONS } = await import('../shared/weapons.js');
+  const { room, player: a } = new Rooms().join('FIGHT', { readyState: 0 }, { name: 'A' });
+  const b = room.add({ readyState: 0 }, { name: 'B' });
+  const log = [];
+  room.broadcast = (m) => log.push(m);
+  const { combat } = room, last = (t) => log.findLast((m) => m.t === t);
+  let now = performance.now() + 4000; // past spawn protection
+  const stand = (p, x, y, z) => p.acceptPose(bytes(poseAt(x, y, z, 0.1)), now);
+  const ak = 0, katana = WEAPONS.findIndex((w) => w.mesh === 'Katana_01'), d = [1, 0, 0];
+
+  stand(a, 0, 1, 0);
+  combat.handle(a, { t: 'grab', w: ak, hand: 0, aim: [0, 0, 0, 1] }, now);
+  assert.equal(last('grab'), undefined, 'out of reach');
+  a.lastHead = null;
+  stand(a, HOMES[ak].x, 0.7, HOMES[ak].z);
+  stand(b, HOMES[ak].x + 3, 0.7, HOMES[ak].z);
+  combat.handle(a, { t: 'grab', w: ak, hand: 0, aim: [0, 0, 0, 1] }, now);
+  assert.equal(last('grab').id, a.id);
+  combat.handle(b, { t: 'grab', w: ak, hand: 0, aim: [0, 0, 0, 1] }, now);
+  assert.equal(combat.weapons[ak].holder, a.id, 'no stealing out of a hand');
+
+  const shoot = (part, at) => {
+    now += 200;
+    combat.handle(a, { t: 'fire', w: ak, o: [0, 1, 0], d }, now);
+    combat.handle(a, { t: 'hit', w: ak, to: b.id, part, at, d }, now);
+  };
+  combat.handle(a, { t: 'hit', w: ak, to: b.id, part: PART.torso, at: [0, 0, 0], d }, now);
+  assert.equal(b.body.hp, 100, 'a hit needs a shot');
+  combat.handle(a, { t: 'hit', w: katana, to: b.id, part: PART.torso, at: [0, 0, 0], d }, now);
+  assert.equal(b.body.hp, 100, 'and the weapon in hand');
+  shoot(PART.armL, [-0.3, 0.2, 0]);
+  combat.handle(a, { t: 'hit', w: ak, to: b.id, part: PART.torso, at: [0, 0, 0], d }, now);
+  assert.equal(b.body.hp, 100 - 27 * 0.7, 'one bullet, one hit');
+  shoot(PART.armL, [-0.3, 0.2, 0]);
+  shoot(PART.armL, [-0.3, 0.2, 0]);
+  assert.deepEqual(last('hit').cut, { part: PART.armL, at: 0.3 });
+  shoot(PART.armL, [-0.5, 0.2, 0]);
+  assert.equal(Math.round(b.body.hp), 43, 'a missing hand cannot be hit');
+  shoot(PART.head, [0, 0.4, 0]);
+  assert.equal(last('hit').cut.part, PART.head);
+  assert.deepEqual([last('die').id, last('die').by, a.kills], [b.id, a.id, 1]);
+  shoot(PART.torso, [0, 0, 0]);
+  assert.equal(log.filter((m) => m.t === 'die').length, 1, 'no killing the dead');
+
+  now += 5100;
+  combat.tick(now);
+  assert.equal(last('spawn').id, b.id);
+  assert.deepEqual([b.body.hp, b.body.cuts], [100, [0, 0]]);
+  stand(b, HOMES[ak].x + 3, 0.7, HOMES[ak].z);
+  shoot(PART.torso, [0, 0, 0]);
+  assert.equal(b.body.hp, 100, 'spawn protection');
+
+  combat.handle(a, { t: 'drop', w: ak, from: [HOMES[ak].x, 0.7, HOMES[ak].z], v: [0, 0, 0], p: [HOMES[ak].x, 0.1, HOMES[ak].z], yaw: 0 }, now);
+  assert.equal(combat.state[0].rest.p[1], 0.1);
+  combat.tick(now + 26000);
+  assert.equal(combat.state.length, 0, 'forgotten weapons go home');
+  // Hostile input: words that happen to exist on arrays and objects must not count as body parts or weapons.
+  combat.handle(a, { t: 'grab', w: ak, hand: 0, aim: [9, 9, 9, 9] }, now);
+  assert.equal(combat.weapons[ak].holder, -1);
+  combat.handle(a, { t: 'grab', w: ak, hand: 0, aim: [0, 0, 0, 1] }, now);
+  for (const part of ['length', 'constructor', '0', 9, -1, null]) {
+    now += 4000;
+    combat.handle(a, { t: 'fire', w: ak, o: [0, 1, 0], d }, now);
+    combat.handle(a, { t: 'hit', w: ak, to: b.id, part, at: [0, 0, 0], d }, now);
+    assert.equal(b.body.hp, 100, String(part));
+  }
+  combat.handle(a, { t: 'fire', w: 'x', o: null }, now);
+  combat.handle(a, { t: 'hit', w: ak, to: b.id, part: 'constructor', at: [NaN, 0, 0], d }, now);
 });

@@ -45,11 +45,13 @@ function serverUrl() {
 
 /**
  * Connection to a room. Reconnects by itself. Local play never waits for it.
- * handlers: onStatus(status), onJoin(player), onProfile(player), onLeave(id), onRespawn()
+ * handlers: onStatus(status), onJoin(player), onProfile(player), onLeave(id), onRespawn(),
+ * onWelcome(message), onCombat(message)
  */
 export class Network {
   status = 'offline';
   room = '';
+  id = -1;
   players = new Map(); // id -> { id, name, color, buffer }
   #socket = null;
   #retry = 0;
@@ -107,6 +109,13 @@ export class Network {
     return now - (this.#offset ?? 0) - DELAY;
   }
 
+  /** Send a game message. Returns false when there is no room to send it to. */
+  send(message) {
+    if (this.status !== 'online') return false;
+    this.#send(message);
+    return true;
+  }
+
   #send(message) {
     this.#socket.send(JSON.stringify(message));
   }
@@ -140,7 +149,9 @@ export class Network {
     if (msg.t === 'welcome') {
       this.#retry = 0;
       this.room = msg.room;
+      this.id = msg.id;
       msg.players.forEach((p) => this.#add(p));
+      this.handlers.onWelcome(msg);
       this.#set('online');
     } else if (msg.t === 'join') this.#add(msg.player);
     else if (msg.t === 'leave') this.#remove(msg.id);
@@ -148,7 +159,7 @@ export class Network {
     else if (msg.t === 'profile') {
       const player = this.players.get(msg.player.id);
       if (player) this.handlers.onProfile(Object.assign(player, msg.player));
-    }
+    } else this.handlers.onCombat(msg);
   }
 
   #snapshot(view) {

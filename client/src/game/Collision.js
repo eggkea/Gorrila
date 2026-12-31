@@ -86,13 +86,19 @@ export class CollisionWorld {
    * @param geometry triangle soup with an `objectId` attribute (one id per vertex)
    * @param objects  objectId -> { slip?: number, material?: string }  (slip is GorillaLocomotion's Surface.slipPercentage)
    */
-  constructor(geometry, objects) {
+  constructor(geometry, objects, bvh = new MeshBVH(geometry, { maxLeafSize: 4 })) {
+    this.geometry = geometry;
     this.objects = objects;
     this.ids = geometry.getAttribute('objectId');
-    this.bvh = new MeshBVH(geometry, { maxLeafSize: 4 });
+    this.bvh = bvh;
     this.index = geometry.index;
     this.caches = Array.from({ length: CACHES }, () => ({ box: new Box3(), count: 0, data: new Float64Array(STRIDE * 64), ids: new Uint16Array(64) }));
     this.next = 0;
+  }
+
+  /** The same world with its own caches, for things that are not near the player. */
+  fork() {
+    return new CollisionWorld(this.geometry, this.objects, this.bvh);
   }
 
   /** Triangles near the module-level `box`. */
