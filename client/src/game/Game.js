@@ -579,6 +579,7 @@ export class Game {
       this.claws.onSeize(msg);
     } else if (msg.t === 'throw') this.#thrown(msg);
     else if (msg.t === 'shove') this.#shoved(msg);
+    else if (msg.t === 'lift' && !this.dead) this.player.lift(msg.up);
     else if (msg.t === 'boom') this.#boom(msg.at);
     else if (msg.t === 'ability') this.#ability(msg);
     else if (msg.t === 'escaped') this.#escaped(msg.id);

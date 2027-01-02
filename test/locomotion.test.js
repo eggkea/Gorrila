@@ -26,10 +26,10 @@ test('falls and rests on the floor without hands', () => {
   assert.ok(sim.body.velocity.length() < 0.2);
 });
 
-function jumpHeight(hz, speed = 3) {
+function jumpHeight(hz, speed = 3, length = 0.45) {
   let top = 0;
-  // Hands start 0.42 below the head, just off the floor, and drive 0.45 m down.
-  new Sim(boxWorld([FLOOR]), V(0, REST + 0.002, 0), push([1.2, 0], [0.75, 0], 0.5, 0.45 / speed), hz)
+  // Hands start 0.42 below the head, just off the floor, and drive `length` down.
+  new Sim(boxWorld([FLOOR]), V(0, REST + 0.002, 0), push([1.2, 0], [1.2 - length, 0], 0.5, length / speed), hz)
     .run(2.5, (s) => (top = Math.max(top, s.loco.head.y)));
   return top - BODY_BOTTOM;
 }
@@ -38,6 +38,12 @@ test('pushing down launches the player and faster pushes go higher', () => {
   const slow = jumpHeight(72, 2), fast = jumpHeight(72, 4);
   assert.ok(slow > 0.4, `slow ${slow}`);
   assert.ok(fast > slow + 0.15, `fast ${fast} slow ${slow}`);
+});
+
+test('a long push goes higher the harder it is, up to where a hard one clears three meters', () => {
+  const heights = [2, 3, 4, 5, 6].map((speed) => jumpHeight(72, speed, 0.75));
+  assert.ok(heights.every((h, i) => !i || h > heights[i - 1] + 0.3), heights.map((h) => h.toFixed(2)).join(' '));
+  assert.ok(heights[0] > 1 && heights.at(-1) > 3 && heights.at(-1) < 5.5, 'and never over the prison wall');
 });
 
 test('jump height is about the same at every headset refresh rate', () => {
@@ -57,7 +63,7 @@ test('pushing hands backward moves the body forward and keeps momentum after rel
 test('launch speed never exceeds the jump cap', () => {
   let top = 0;
   new Sim(boxWorld([FLOOR]), V(0, REST + 0.002, 0), push([1.2, 0], [0.5, 0], 0.3, 0.04)).run(1, (s) => (top = Math.max(top, s.body.velocity.length())));
-  assert.ok(top > 4 && top <= 8 + 1e-6, `top speed ${top}`);
+  assert.ok(top > 4 && top <= 10 + 1e-6, `top speed ${top}`);
 });
 
 test('pushing off a wall throws the player away from it', () => {

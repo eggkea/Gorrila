@@ -10,6 +10,7 @@ const REACH_SLACK = 1.2; // meters; poses are up to a few ticks old
 const BLEED_TICK = 500;
 const PUNCH_REACH = 1; // meters from a fist to its target's head, times the size of the puncher
 const SHELL_LIFE = 5000;
+const PUNCH_LIFT = 1.4, SWING_LIFT = 0.7, MIN_LIFT = 3, MAX_LIFT = 10; // m/s up for whoever strikes, by the speed of the fist or of the weapon's tip
 
 export const vector = (v, limit) => (Array.isArray(v) && v.length === 3 && v.every((n) => Number.isFinite(n) && Math.abs(n) <= limit) ? v.map((n) => Math.round(n * 1000) / 1000) : null);
 export const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -142,6 +143,7 @@ export class Combat {
     if (weapon.kind === 'melee') {
       if (now < (body.nextSwing.get(target.id) ?? 0)) return;
       body.nextSwing.set(target.id, now + weapon.interval * TIMING_SLACK);
+      this.#lift(player, msg.speed * SWING_LIFT, now);
     } else {
       count = Math.min(body.shots, Math.max(1, Math.floor(Number(msg.n)) || 1));
       if (count < 1) return;
@@ -162,11 +164,19 @@ export class Combat {
     if (this.weapons.some((w) => w.holder === player.id && w.hand === hand) || (monster && this.room.round.monster.grips[hand] >= 0)) return;
     if (distance(player.lastHands[hand], target.lastHead) > PUNCH_REACH * place.scale + REACH_SLACK || this.room.referee?.reaches(player, target) === false) return;
     body.nextPunch[hand] = now + PUNCH_MS * TIMING_SLACK;
+    this.#lift(player, msg.speed * PUNCH_LIFT, now);
     if ((monster || player.powers.might) && this.room.round.canHurt(player, target)) return this.damage(target, { by: player, part, amount: 1e6, at, dir, blunt: true, burst: true }, now);
     if (monster) return;
     const x = target.lastHead.x - player.lastHead.x, z = target.lastHead.z - player.lastHead.z, far = Math.hypot(x, z) || 1;
     const speed = Math.min(10, Math.max(5.5, (Number(msg.speed) || 0) * 1.3));
     this.#shove(target, [((x / far) * 0.7 + dir[0] * 0.3) * speed, 3.6, ((z / far) * 0.7 + dir[2] * 0.3) * speed], now);
+  }
+
+  /** A hard hit carries whoever strikes upward, the harder the higher. */
+  #lift(player, up, now) {
+    if (!(up >= MIN_LIFT) || player.body.held) return;
+    player.body.shovedUntil = now + 1500;
+    send(player.socket, { t: 'lift', up: Math.round(Math.min(MAX_LIFT, up) * 100) / 100 });
   }
 
   /** Send somebody flying. Their own client does the flying. */

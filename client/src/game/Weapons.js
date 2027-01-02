@@ -441,7 +441,7 @@ export class Weapons {
       // The blade sweeps a plane: along its length and the way it moves. That plane is the cut.
       const plane = weapon.blunt ? undefined : lift.crossVectors(dir, move).lengthSq() > 1e-7 ? round(remote.model.toRest(body.part, body.entry, lift.normalize())) : undefined;
       was.swung.set(id, now + weapon.interval);
-      network.send({ t: 'hit', w, to: id, part: body.part, at: round(plane && weapon.severs ? body.entry : body.at), plane, d: round(from.copy(move).normalize()), n: 1 });
+      network.send({ t: 'hit', w, to: id, part: body.part, at: round(plane && weapon.severs ? body.entry : body.at), plane, d: round(from.copy(move).normalize()), n: 1, speed: Math.round(speed * 10) / 10 });
       this.game.pulse(i, 0.9, 70);
     }
   }

@@ -34,7 +34,7 @@ Then open `http://localhost:5173` in the Quest Browser.
 | | VR | Desktop |
 |---|---|---|
 | Run | Push the ground backward, hand over hand | `WASD` |
-| Jump | Push down hard with both hands | `Space` |
+| Jump | Push down hard with both hands; the harder, the higher | `Space` |
 | Climb, push off | Press a hand on a surface and pull or push | Hold left/right mouse, then look around |
 | Pick up, drop, throw a weapon | Hold the grip button near it, let go | `E` |
 | Use a weapon | Trigger; swing blades and the boxing glove by hand | Left mouse |
@@ -58,6 +58,8 @@ Voice chat carries 25 meters: the closer, the louder, and from where the speaker
 
 The wardrobe is under the meadow: follow the sign down the ramp in front of the stump. It has sunglasses, a top hat, a halo, a viking helmet, headphones, a mustache, a mirror, and a crown for whoever won in the arena. Only one thing fits on top of a head. Everyone sees what you wear, and your browser remembers it.
 The NPC spawner, the orange gun with a banana in it, shoots capuchins: up to 6 at once, which wander about and run from whoever hurts them. They disappear when a round starts.
+
+Hitting somebody with a fist or a swung weapon also throws you into the air, the harder the higher, up to about four meters.
 
 A capuchin's punch only knocks others back; a monster's punch tears them to pieces, and so do grenades and the grenade launcher within 4.5 meters. Explosions hurt and throw players up to 8 meters away, including whoever caused them. More grenades lie on the tables of the army posts.
 

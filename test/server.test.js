@@ -416,6 +416,27 @@ test('punches: a capuchin knocks others back, a monster tears them apart', async
   assert.deepEqual([prey.body.dead, last('die').id, last('die').by, last('die').burst], [true, prey.id, boss.id, true]);
 });
 
+test('a hit that lands carries whoever strikes up, the harder the higher', async () => {
+  const { players: [a, b], room, sent, say, stand, t } = await setup(['A', 'B']), knife = weaponIndex('Knife_01');
+  const lifted = (msg, x = 11) => {
+    t.now += 4000;
+    stand(a, 10, 1, 4);
+    stand(b, x, 1, 4);
+    sent.length = a.body.shovedUntil = 0;
+    say(a, { to: b.id, hand: 1, part: PART.torso, at: [0, 0.1, -0.1], d: [1, 0, 0], ...msg });
+    const ups = sent.filter((m) => m.t === 'lift');
+    assert.ok(ups.every((m) => m.to === 'A') && a.body.shovedUntil > t.now === ups.length > 0, 'only the one who strikes, and the anticheat knows');
+    return ups[0]?.up ?? 0;
+  };
+  const punches = [1.6, 3, 5, 1e9].map((speed) => lifted({ t: 'punch', speed }));
+  assert.ok(punches[0] === 0 && punches[1] > 3 && punches[2] > punches[1] + 2 && punches[3] === 10, `${punches}`);
+  assert.equal(lifted({ t: 'punch', speed: 8 }, 18), 0, 'a miss does nothing');
+  assert.deepEqual([undefined, 'x', [], -5].map((speed) => lifted({ t: 'punch', speed })), [0, 0, 0, 0]);
+  room.combat.give(a, knife, 1, [0, 0, 0, 1]);
+  const light = lifted({ t: 'hit', w: knife, speed: 5 });
+  assert.ok(light > 3 && lifted({ t: 'hit', w: knife, speed: 10 }) > light + 2);
+});
+
 test('explosions: grenades after their fuse, rounds on impact, by distance', async () => {
   const { room, players: [a, b, c], last, run, say, stand, log, t } = await setup(['A', 'B', 'C']);
   const { combat } = room, grenade = weaponIndex('Grenade'), launcher = weaponIndex('GrenadeLauncher');

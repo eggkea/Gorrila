@@ -67,6 +67,12 @@ export class Player {
     this.#numb = 0.35;
   }
 
+  /** Carried up by one's own hit, without losing speed along the ground. */
+  lift(up) {
+    const { velocity } = this.body;
+    this.shove(velocity.setY(Math.max(velocity.y, up)));
+  }
+
   /** Held by a monster: hang from a point instead of moving by oneself. */
   carry(to) {
     const { loco } = this;

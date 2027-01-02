@@ -12,7 +12,8 @@ const UNSTICK_DISTANCE = 1;
 const VELOCITY_LIMIT = 0.4;
 const MAX_JUMP_SPEED = 8; // reference 6.5
 const JUMP_MULTIPLIER = 1.45; // reference 1.1
-const LIFT = 0.6; // share of that launch kept when it points up
+const LIFT = 0.6; // share of that launch kept when it points up, while the hands still push; more would outrun them
+const JUMP = 1.7, TOP_JUMP = 10; // upward speed once they let go: times the speed of the push, and m/s at most
 const HAND_RADIUS = 0.05;
 const SLIDE_FACTOR = 0.03;
 const SINGLE_HAND_SLIDE = 0.001;
@@ -171,6 +172,8 @@ export class Locomotion {
         body.velocity.copy(this.average).multiplyScalar(Math.min(JUMP_MULTIPLIER, (MAX_JUMP_SPEED * this.push) / speed));
         if (body.velocity.y > 0) body.velocity.y *= LIFT;
       }
+    } else if ((left.touching || right.touching) && this.enabled) {
+      body.velocity.y = Math.max(body.velocity.y, Math.min(TOP_JUMP, this.average.y * JUMP));
     }
 
     for (const h of hands) {
