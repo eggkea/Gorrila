@@ -31,6 +31,38 @@ export class Sound {
     this.master?.gain.setTargetAtTime(v, this.#ctx.currentTime, 0.05);
   }
 
+  get running() {
+    return this.#ctx?.state === 'running';
+  }
+
+  /** Somebody's voice, which comes in pieces: { play(samples, rate), move(point), stop() }. */
+  speaker() {
+    const ctx = this.#ctx, out = this.#panner({ x: 0, y: 0, z: 0 }, 2.5), queue = new Set();
+    let next = 0;
+    return {
+      play(samples, rate) {
+        const now = ctx.currentTime;
+        if (next > now + 0.6) return; // a hiccup brought too much at once
+        if (next < now + 0.01) next = now + 0.1; // room for the next pieces to be late
+        const buffer = ctx.createBuffer(1, samples.length, rate), source = ctx.createBufferSource();
+        buffer.copyToChannel(samples, 0);
+        source.buffer = buffer;
+        source.connect(out);
+        source.start(next);
+        next += buffer.duration;
+        queue.add(source);
+        source.onended = () => queue.delete(source);
+      },
+      move({ x, y, z }) {
+        [out.positionX.value, out.positionY.value, out.positionZ.value] = [x, y, z];
+      },
+      stop() {
+        for (const source of queue) source.stop();
+        out.disconnect();
+      },
+    };
+  }
+
   /** Pause everything while the page is hidden. */
   suspend(hidden) {
     if (hidden) this.#ctx?.suspend();

@@ -12,7 +12,7 @@
   <body>
     <canvas id="view" aria-label="Game view"></canvas>
     <div id="crosshair" hidden></div>
-    <p id="hint" hidden><kbd>WASD</kbd> run · <kbd>Space</kbd> jump · hold <kbd>left</kbd>/<kbd>right mouse</kbd> to reach or punch · <kbd>E</kbd> pick up or grab · <kbd>click</kbd> use · <kbd>right mouse</kbd> scope · <kbd>Q</kbd> monster ability · <kbd>R</kbd> respawn · <kbd>Esc</kbd> menu</p>
+    <p id="hint" hidden><kbd>WASD</kbd> run · <kbd>Space</kbd> jump · hold <kbd>left</kbd>/<kbd>right mouse</kbd> to reach or punch · <kbd>E</kbd> pick up or grab · <kbd>click</kbd> use · <kbd>right mouse</kbd> scope · <kbd>Q</kbd> monster ability · <kbd>R</kbd> respawn · <kbd>V</kbd> microphone · <kbd>Esc</kbd> menu</p>
 
     <main id="menu">
       <h1>Gorilla VR</h1>
@@ -32,6 +32,11 @@
         <button id="play" disabled>Play on desktop</button>
       </div>
       <p id="vr-note" class="note"></p>
+      <div id="voice">
+        <button id="mic" aria-pressed="false">Turn on my microphone</button>
+        <button id="mute" disabled>Mute a player</button>
+      </div>
+      <p id="voice-note" class="note">Voice chat: whoever is near hears you, and quieter from further away.</p>
       <button id="stop" hidden>Stop this mode, back to free play</button>
 
       <details>
@@ -41,6 +46,7 @@
           <select id="turn"><option value="snap">Snap</option><option value="smooth">Smooth</option><option value="off">Off</option></select>
         </label>
         <label>Controller vibration <input id="haptics" type="checkbox" /></label>
+        <label>Hear other players <input id="hear" type="checkbox" /></label>
       </details>
     </main>
   </body>

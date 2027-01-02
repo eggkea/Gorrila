@@ -1,5 +1,5 @@
-import { MAX_PLAYERS, SNAPSHOT_ENTRY, SNAPSHOT_HEADER, cleanRoom } from '../shared/protocol.js';
-import { Combat } from './combat.js';
+import { MAX_PLAYERS, SNAPSHOT_ENTRY, SNAPSHOT_HEADER, VOICE_RANGE, cleanRoom } from '../shared/protocol.js';
+import { Combat, distance } from './combat.js';
 import { Crowd } from './crowd.js';
 import { Round } from './modes.js';
 import { Player } from './players.js';
@@ -112,6 +112,18 @@ class Room {
 
   broadcast(message, except) {
     for (const p of this.players.values()) if (p !== except) send(p.socket, message);
+  }
+
+  /** Pass a voice message on to everyone near, as [id, 0, 0, 0, VOICE, sound]: a snapshot has its count there. Nothing is kept. */
+  hear(speaker, data) {
+    if (!speaker.lastHead) return;
+    const packet = Buffer.alloc(4 + data.length);
+    packet.writeUInt8(speaker.id, 0);
+    data.copy(packet, 4);
+    for (const p of this.players.values()) {
+      if (p === speaker || !p.hears || !p.lastHead || distance(p.lastHead, speaker.lastHead) > VOICE_RANGE) continue;
+      if (p.socket.readyState === 1 && p.socket.bufferedAmount < MAX_BUFFERED) p.socket.send(packet);
+    }
   }
 
   /** One binary message with every pose that arrived since the last tick; receivers skip their own id. */

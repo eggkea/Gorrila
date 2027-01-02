@@ -9,6 +9,7 @@ import { Player, headingOf } from '../player/Player.js';
 import { PlayerModel, loadPlayerModels, nameTag } from '../player/PlayerModel.js';
 import { VRInput } from '../player/VRInput.js';
 import { settings } from '../settings.js';
+import { Voice } from '../voice.js';
 import { Hud } from '../ui/Hud.js';
 import { ListPanel } from '../ui/ListPanel.js';
 import { Menu } from '../ui/Menu.js';
@@ -67,7 +68,7 @@ export class Game {
     this.sound.setVolume(settings.get().volume);
     this.vrInput = new VRInput();
     this.desktop = new DesktopInput(canvas, { onLock: (locked) => this.menu.show(!locked, locked), onClick: () => this.#click() });
-    this.menu = new Menu({ play: () => this.#play(), enterVR: () => this.#enterVR(), stop: () => this.#stopMode(), go: (room) => this.#go(room) });
+    this.menu = new Menu({ play: () => this.#play(), enterVR: () => this.#enterVR(), stop: () => this.#stopMode(), go: (room) => this.#go(room), mic: () => this.#mic(), mute: () => this.#mute() });
     this.network = new Network({
       onStatus: () => this.#status(),
       onJoin: (p) => this.#addRemote(p),
@@ -75,8 +76,18 @@ export class Game {
       onLeave: (id) => this.#removeRemote(id),
       onWelcome: (msg) => this.#welcome(msg),
       onCombat: (msg) => this.#combat(msg),
+      onVoice: (id, bytes) => {
+        if (!this.remotes.has(id)) return;
+        this.voice.receive(id, bytes);
+        this.#showMute();
+      },
       onRespawn: () => performance.now() - this.lastRespawn > 1500 && this.respawn(),
     });
+    this.voice = new Voice(this.sound, this.network, () => {
+      settings.set({ mic: false });
+      this.#voiceNote('Your microphone stopped');
+    });
+    if (!Voice.canTalk) this.menu.voiceNote('This browser cannot use a microphone for voice chat. Try Chrome, Edge or the Meta Quest Browser.');
     this.hud = new Hud(this.camera);
     this.scope = new Scope(this.scene, this.camera);
     this.round = new Round(this.scene, this);
@@ -90,10 +101,14 @@ export class Game {
     this.powers = {}; // what the server lets this player do beyond the rules
     this.thrown = 0; // seconds left in which hitting something hurts
     this.remotes = new Map(); // id -> { model, tag, player, flags, pose, dead, velocity }
-    this.vrMenu = new VRMenu(this.rig, this.network, this.round, { stop: () => this.#stopMode(), respawn: () => this.#giveUp(), exit: () => renderer.xr.getSession()?.end() });
+    this.vrMenu = new VRMenu(this.rig, this.network, this.round, { stop: () => this.#stopMode(), respawn: () => this.#giveUp(), mic: () => this.#mic(), mute: () => this.#mute(), muteLabel: () => this.muteLabel ?? 'Mute a player', exit: () => renderer.xr.getSession()?.end() });
 
     settings.onChange((s, changed) => {
       if ('volume' in changed) this.sound.setVolume(s.volume);
+      if ('hear' in changed && this.network.profile) {
+        this.network.profile.hear = s.hear; // for the next time it connects
+        this.network.send({ t: 'hear', on: s.hear });
+      }
       if ('color' in changed && !this.role) this.model?.setColor(s.color);
       if ('color' in changed) this.#dress(this.network.id);
       if ('room' in changed && this.network.profile && s.room !== this.network.profile.room) this.network.connect(s);
@@ -106,12 +121,16 @@ export class Game {
       if (e.code === 'KeyR') this.#giveUp();
       if (e.code === 'KeyQ') this.claws.ability();
       if (e.code === 'KeyM') this.#panel();
+      if (e.code === 'KeyV') this.#mic();
       if (/^Digit[1-9]$/.test(e.code)) this.round.pick(Number(e.code.at(-1)) - 1);
     });
     addEventListener('mousedown', (e) => (this.clicking ||= e.button === 0));
     addEventListener('mouseup', () => (this.clicking = false));
     addEventListener('resize', () => this.#resize());
-    document.addEventListener('visibilitychange', () => this.sound.suspend(document.hidden && !renderer.xr.isPresenting));
+    document.addEventListener('visibilitychange', () => {
+      this.voice.paused = document.hidden && !renderer.xr.isPresenting; // nobody listens in on a tab in the background
+      this.sound.suspend(this.voice.paused);
+    });
     renderer.xr.addEventListener('sessionstart', () => this.#sessionStart());
     renderer.xr.addEventListener('sessionend', () => this.#sessionEnd());
     this.#resize();
@@ -247,8 +266,55 @@ export class Game {
     return id === this.network.id ? this.model : this.remotes.get(id)?.model;
   }
 
+  /** Turn the microphone on or off. */
+  async #mic(on = !settings.get().mic) {
+    if (!on) {
+      this.voice.close();
+      settings.set({ mic: false });
+      return this.#voiceNote('Microphone off');
+    }
+    // The browser's question may not show up inside VR.
+    if (this.renderer.xr.isPresenting && !(await Voice.allowed())) return this.#voiceNote('Exit VR and turn your microphone on there first');
+    try {
+      await this.voice.open();
+      settings.set({ mic: true });
+      this.#voiceNote('Microphone on: whoever is near hears you');
+    } catch (error) {
+      settings.set({ mic: false });
+      this.#voiceNote(error.name === 'NotAllowedError' ? 'The microphone is blocked: allow it in the browser for this page' : `No microphone: ${error.message}`);
+    }
+  }
+
+  #voiceNote(text) {
+    this.menu.voiceNote(text);
+    this.hud.say(text);
+  }
+
+  /** The microphone of last time comes back on when playing starts, unless the browser would have to ask. */
+  async #micAgain() {
+    if (!settings.get().mic || this.micOpened) return;
+    this.micOpened = true;
+    if (await Voice.allowed()) this.#mic(true);
+    else settings.set({ mic: false });
+  }
+
+  #mute() {
+    this.voice.toggleLast();
+    this.#showMute();
+  }
+
+  /** What the button that mutes whoever talked last says, in both menus. */
+  #showMute() {
+    const { last } = this.voice, label = last === null ? null : this.voice.isMuted(last) ? 'Unmute everyone' : `Mute ${this.#nameOf(last)}`;
+    if (label === this.muteLabel) return;
+    this.muteLabel = label;
+    this.menu.setMute(label);
+    this.vrMenu.draw();
+  }
+
   #play() {
     this.sound.start();
+    this.#micAgain();
     this.desktop.lock();
   }
 
@@ -256,6 +322,7 @@ export class Game {
     if (this.requesting) return;
     this.requesting = true;
     this.sound.start();
+    this.#micAgain();
     this.menu.note('Starting VR…');
     let session = null;
     try {
@@ -719,11 +786,16 @@ export class Game {
     this.gore.forget(remote.model);
     remote.model.dispose();
     this.#dropTag(remote.tag);
+    this.voice.forget(id);
+    this.#showMute();
     this.#status();
   }
 
   #updateRemotes(time, dt) {
     for (const [id, remote] of this.remotes) {
+      const talking = this.voice.follow(id, remote.last); // the dead talk from where they fell
+      remote.tag.material.color.set(talking ? 0x7dff9a : 0xffffff);
+      remote.tag.scale.set(0.6, 0.15, 1).multiplyScalar(talking ? 1.3 : 1);
       if (remote.dead) continue;
       const pose = remote.player.buffer.sample(time);
       if (!pose) continue;

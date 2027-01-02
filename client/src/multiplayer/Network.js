@@ -1,4 +1,4 @@
-import { POSE_BYTES, POSE_RATE, SNAPSHOT_ENTRY, SNAPSHOT_HEADER, readPose, writePose } from '../../../shared/protocol.js';
+import { POSE_BYTES, POSE_RATE, SNAPSHOT_ENTRY, SNAPSHOT_HEADER, VOICE, readPose, writePose } from '../../../shared/protocol.js';
 import { newPose } from '../player/Player.js';
 
 const DELAY = 110; // ms behind the server: two snapshots, so one late packet is invisible
@@ -46,7 +46,7 @@ function serverUrl() {
 /**
  * Connection to a room. Reconnects by itself. Local play never waits for it.
  * handlers: onStatus(status), onJoin(player), onProfile(player), onLeave(id), onRespawn(),
- * onWelcome(message), onCombat(message)
+ * onWelcome(message), onCombat(message), onVoice(id, bytes)
  */
 export class Network {
   status = 'offline';
@@ -82,7 +82,7 @@ export class Network {
     socket.binaryType = 'arraybuffer';
     this.#socket = socket;
     socket.onopen = () => this.#send({ t: 'join', ...this.profile });
-    socket.onmessage = ({ data }) => (typeof data === 'string' ? this.#control(JSON.parse(data)) : this.#snapshot(new DataView(data)));
+    socket.onmessage = ({ data }) => (typeof data === 'string' ? this.#control(JSON.parse(data)) : this.#binary(data));
     socket.onclose = ({ code }) => {
       this.#drop();
       if (code === 4002) return this.#set('full');
@@ -106,6 +106,14 @@ export class Network {
     this.#lastSend = now;
     writePose(this.#out, 0, pose);
     this.#socket.send(this.#out);
+  }
+
+  sendVoice(bytes) {
+    if (this.status !== 'online' || this.#socket.bufferedAmount > 8000) return; // a slow line: better a gap than a delay
+    const message = new Uint8Array(1 + bytes.length);
+    message[0] = VOICE;
+    message.set(bytes, 1);
+    this.#socket.send(message);
   }
 
   /** The moment remote players are shown at. */
@@ -164,6 +172,12 @@ export class Network {
       const player = this.players.get(msg.player.id);
       if (player) this.handlers.onProfile(Object.assign(player, msg.player));
     } else this.handlers.onCombat(msg);
+  }
+
+  #binary(data) {
+    const view = new DataView(data);
+    if (view.getUint8(4) === VOICE) this.handlers.onVoice(view.getUint8(0), new Uint8Array(data, 5));
+    else this.#snapshot(view);
   }
 
   #snapshot(view) {

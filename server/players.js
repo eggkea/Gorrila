@@ -33,6 +33,7 @@ export class Player {
   npc = false;
   place = { zone: 'forest', spawn: SPAWN, scale: 1 };
   powers = { fly: false, god: false, might: false }; // only for whoever knows the code
+  hears = false; // wants to be sent voices
   headYaw = 0;
   movedAt = 0; // when the server put this player somewhere; 0 once they got there
   // For the referee.

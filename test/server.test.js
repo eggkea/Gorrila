@@ -6,7 +6,7 @@ import WebSocket from 'ws';
 import { groundHeight } from '../client/src/game/World.js';
 import { createGameServer } from '../server/index.js';
 import { validPose } from '../server/players.js';
-import { COLORS, CRYSTAL, GOLDEN, POSE_BYTES, SPAWN, bodyOf, cleanColor, cleanWear, cleanName, cleanRoom, readPose, writePose } from '../shared/protocol.js';
+import { COLORS, CRYSTAL, GOLDEN, MAX_VOICE, POSE_BYTES, SPAWN, VOICE, VOICE_RANGE, bodyOf, cleanColor, cleanWear, cleanName, cleanRoom, readPose, writePose } from '../shared/protocol.js';
 
 const Q = { x: 0, y: 0, z: 0, w: 1 };
 const poseAt = (x, y, z, reach = 0.5) => ({ flags: 1, parts: [{ p: { x, y, z }, q: Q }, { p: { x: x - reach, y, z }, q: Q }, { p: { x: x + reach, y, z }, q: Q }] });
@@ -104,6 +104,33 @@ test('players see each other join, move, change profile and leave', async (t) =>
   assert.equal((await (await fetch(`${base}/health`)).json()).players, 2);
   assert.equal((await fetch(`${base}/package.json`)).status, 200);
   assert.equal((await fetch(`${base}/..%2f..%2fsecret`)).status, 404);
+});
+
+test('voices reach whoever is near and wants them', async (t) => {
+  const port = await serve(t), people = [];
+  // Ada talks; Bo is near, Cy is too far away, Di does not want to hear anybody and Ed is in another room.
+  for (const [name, x, hear, room] of [['Ada', 0, true], ['Bo', 3, true], ['Cy', VOICE_RANGE + 3, true], ['Di', 4, false], ['Ed', 0, true, 'OTHER']]) {
+    const c = new Client(port, { room: room ?? 'TALK', name, hear });
+    await c.until('welcome');
+    c.ws.send(bytes(poseAt(SPAWN.x + x, groundHeight(SPAWN.x + x, SPAWN.z) + 0.6, SPAWN.z)));
+    people.push(c);
+  }
+  const [ada, , , di] = people, said = Buffer.from([VOICE, 7, 8, 9]);
+  const voices = (c) => c.messages.filter((m) => m.t === 'snapshot' && m.data[4] === VOICE).map((m) => m.data);
+  await new Promise((r) => setTimeout(r, 150));
+  ada.ws.send(said);
+  ada.ws.send(Buffer.alloc(MAX_VOICE + 1, VOICE)); // too long
+  ada.ws.send(said.subarray(0, 1)); // nothing in it
+  await new Promise((r) => setTimeout(r, 150));
+  assert.deepEqual(people.map((c) => voices(c).length), [0, 1, 0, 0, 0]);
+  assert.deepEqual([...voices(people[1])[0]], [0, 0, 0, 0, ...said], 'with the id of who said it');
+
+  di.say({ t: 'hear', on: true });
+  await new Promise((r) => setTimeout(r, 1100)); // a new second for the limit
+  for (let i = 0; i < 60; i++) ada.ws.send(said);
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(voices(di).length, 40, 'more than anybody can say is dropped');
+  assert.ok(people.every((c) => c.ws.readyState === 1));
 });
 
 test('a full public room overflows, a full private room refuses', async () => {

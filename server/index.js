@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { POSE_BYTES, POSE_RATE, cleanRoom } from '../shared/protocol.js';
+import { MAX_VOICE, POSE_BYTES, POSE_RATE, VOICE, cleanRoom } from '../shared/protocol.js';
 import { Admin } from './admin.js';
 import { Bans, addressOf } from './bans.js';
 import { KICK_AT, Referee } from './referee.js';
@@ -11,6 +11,7 @@ import { Rooms, send } from './rooms.js';
 import { Wins } from './wins.js';
 
 const MAX_MESSAGES_PER_SECOND = 120; // 20 poses plus shots and hits
+const MAX_VOICE_PER_SECOND = 40; // somebody talking sends 25
 const JOIN_TIMEOUT = 10_000;
 const HEARTBEAT = 15_000;
 const MAX_CONNECTIONS = 500;
@@ -51,7 +52,7 @@ export function attachGameServer(http, { allowedOrigins = [], adminCode = proces
   wss.on('connection', (ws, req) => {
     const who = { n: ++connections, ws, key: null, ip: addressOf(req), seat: null, admin: false, watching: false }; // seat: { room, player }
     people.add(who);
-    let count = 0, windowStart = 0;
+    let count = 0, voices = 0, windowStart = 0;
     ws.alive = true;
     const joinTimer = setTimeout(() => ws.close(4000, 'join timeout'), JOIN_TIMEOUT);
 
@@ -73,6 +74,7 @@ export function attachGameServer(http, { allowedOrigins = [], adminCode = proces
       if (admin.is(msg.room)) return send(ws, { t: 'go', room: 'PUBLIC' }); // only typed at the computer, never kept as someone's room
       who.seat = rooms.join(msg.room, ws, msg);
       if (!who.seat) return ws.close(4002, 'room full');
+      who.seat.player.hears = msg.hear === true;
       send(ws, msg.save.message);
       admin.recognize(who);
     };
@@ -88,10 +90,11 @@ export function attachGameServer(http, { allowedOrigins = [], adminCode = proces
     ws.on('message', (data, isBinary) => {
       const now = performance.now(), { seat } = who;
       if (ws.readyState !== ws.OPEN) return; // on the way out
-      if (now - windowStart > 1000) [count, windowStart] = [0, now];
+      if (now - windowStart > 1000) [count, voices, windowStart] = [0, 0, now];
       if (++count > MAX_MESSAGES_PER_SECOND) return void ws.close(4001, 'rate limit');
 
       if (isBinary) {
+        if (seat && data[0] === VOICE && data.length > 1 && data.length <= MAX_VOICE) return void (++voices <= MAX_VOICE_PER_SECOND && seat.room.hear(seat.player, data));
         if (!seat || data.length !== POSE_BYTES) return;
         // The server is the referee: an impossible move is dropped and the player goes back to spawn.
         if (!seat.player.acceptPose(data, now, referee)) send(ws, { t: 'respawn' });
@@ -110,6 +113,7 @@ export function attachGameServer(http, { allowedOrigins = [], adminCode = proces
       } else if (msg?.t === 'go' && seat) go(msg, now);
       else if (msg?.t === 'act') admin.act(who, msg.id, now);
       else if (msg?.t === 'panel') admin.call(who);
+      else if (msg?.t === 'hear' && seat) seat.player.hears = msg.on === true;
       else if (msg?.t === 'profile' && seat) {
         seat.player.setProfile(msg.name, msg.color, msg.wear);
         seat.room.broadcast({ t: 'profile', player: seat.player.info }, seat.player);

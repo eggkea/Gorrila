@@ -50,8 +50,11 @@ Then open `http://localhost:5173` in the Quest Browser.
 | As the monster: ability | Trigger | `Q` |
 | Change room | Poke the keys of the computer in the stump | Click its keys |
 | Turn | Right thumbstick | Mouse |
+| Microphone on, off | In the menu | `V` |
 | Menu | A, B, X or Y | `Esc` |
 | Respawn (your arms explode, and nobody else gets hurt) | In the menu | `R` |
+
+Voice chat carries 25 meters: the closer, the louder, and from where the speaker stands. The microphone is off until you turn it on, which the browser asks about the first time: do that on the page before entering VR. The name of whoever talks turns green. The menus can mute whoever talked last, and *Settings* turns all voices off. Voices go through the game server, which records nothing, so players do not learn each other's address.
 
 The wardrobe is under the meadow: follow the sign down the ramp in front of the stump. It has sunglasses, a top hat, a halo, a viking helmet, headphones, a mustache, a mirror, and a crown for whoever won in the arena. Only one thing fits on top of a head. Everyone sees what you wear, and your browser remembers it.
 The NPC spawner, the orange gun with a banana in it, shoots capuchins: up to 6 at once, which wander about and run from whoever hurts them. They disappear when a round starts.
@@ -109,6 +112,7 @@ client/src/player/crown.js      the crown after so many wins; extras.js has the 
 client/src/player/              local player, VR and desktop input, player model, arm solving
 client/src/player/damageShader.js  the inside of bodies, drawn only where one is open
 client/src/multiplayer/         connection, interpolation
+client/src/voice.js             voice chat: microphone to server, server to speakers; public/mic.js is its part on the audio thread
 client/src/ui/                  page menu and in-VR menu
 server/                         HTTP, rooms, weapons and damage, rounds (modes.js), AI cops (cops.js)
 server/referee.js               the anticheat: checks moves and shots against the real map

@@ -4,7 +4,7 @@ import { randomName, settings } from '../settings.js';
 import { headingOf } from '../player/Player.js';
 import { statusText } from './Menu.js';
 
-const W = 1024, H = 804;
+const W = 1024, H = 904;
 const WIDTH = 0.72; // meters
 
 /** Panel inside VR. Lives in the rig, points with controller rays, clicks with triggers. */
@@ -14,7 +14,7 @@ export class VRMenu {
   #pressed = [false, false];
   #raycaster = new Raycaster();
 
-  /** actions: { respawn, exit, stop }; round: the current game mode */
+  /** actions: { respawn, exit, stop, mic, mute, muteLabel }; round: the current game mode */
   constructor(rig, network, round, actions) {
     this.network = network;
     const canvas = Object.assign(document.createElement('canvas'), { width: W, height: H });
@@ -47,7 +47,9 @@ export class VRMenu {
       button(400, 484, 100, () => '+', () => this.#volume(0.1)),
       button(524, 484, 440, () => 'Respawn', () => (actions.respawn(), this.toggle(null))),
       button(60, 584, 440, () => 'Exit VR', actions.exit),
-      button(60, 684, 904, () => (round.state.mode === 'free' ? 'Change modes at the computer in the stump' : `Stop ${round.rules.name} and go back to free play`), () => (actions.stop(), this.toggle(null))),
+      button(60, 684, 440, () => `Microphone: ${settings.get().mic ? 'on' : 'off'}`, actions.mic),
+      button(524, 684, 440, actions.muteLabel, actions.mute),
+      button(60, 784, 904, () => (round.state.mode === 'free' ? 'Change modes at the computer in the stump' : `Stop ${round.rules.name} and go back to free play`), () => (actions.stop(), this.toggle(null))),
       { ...button(524, 584, 440, () => 'Play', () => this.toggle(null)), primary: true },
     ];
     settings.onChange(() => this.draw());
@@ -108,7 +110,7 @@ export class VRMenu {
       g.roundRect(item.x, item.y, item.w, item.h, 18);
       g.fillStyle = item.primary ? (hot ? '#ffd56e' : '#ffc53d') : hot ? '#4d6656' : '#304638';
       g.fill();
-      text(item.label(), item.x + item.w / 2, item.y + item.h / 2 + 2, '600 36px', item.primary ? '#221a00' : undefined, 'center');
+      text(item.label(), item.x + item.w / 2, item.y + item.h / 2 + 2, '600 36px', item.primary ? '#221a00' : undefined, 'center', item.w - 30);
     }
     this.texture.needsUpdate = true;
   }

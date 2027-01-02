@@ -15,7 +15,7 @@ export function statusText({ status, room, players }) {
   }[status];
 }
 
-/** The page menu shown outside VR. actions: { play, enterVR, stop, go } */
+/** The page menu shown outside VR. actions: { play, enterVR, stop, go, mic, mute } */
 export class Menu {
   constructor(actions) {
     const s = settings.get();
@@ -33,6 +33,9 @@ export class Menu {
     $('volume').addEventListener('input', (e) => settings.set({ volume: Number(e.target.value) }));
     $('turn').addEventListener('change', (e) => settings.set({ turn: e.target.value }));
     $('haptics').addEventListener('change', (e) => settings.set({ haptics: e.target.checked }));
+    $('hear').addEventListener('change', (e) => settings.set({ hear: e.target.checked }));
+    $('mic').addEventListener('click', actions.mic);
+    $('mute').addEventListener('click', actions.mute);
     $('profile').addEventListener('submit', (e) => {
       e.preventDefault();
       document.activeElement.blur(); // commits the field
@@ -48,6 +51,9 @@ export class Menu {
     const s = settings.get();
     for (const key of ['name', 'room', 'volume', 'turn']) $(key).value = s[key];
     $('haptics').checked = s.haptics;
+    $('hear').checked = s.hear;
+    $('mic').textContent = s.mic ? 'Microphone is on: turn it off' : 'Turn on my microphone';
+    $('mic').setAttribute('aria-pressed', s.mic);
     for (const c of $('colors').children) c.checked = Number(c.value) === s.color;
   }
 
@@ -64,6 +70,15 @@ export class Menu {
 
   note(text) {
     $('vr-note').textContent = text;
+  }
+
+  voiceNote(text) {
+    $('voice-note').textContent = text;
+  }
+
+  setMute(label) {
+    $('mute').textContent = label ?? 'Mute a player';
+    $('mute').disabled = !label;
   }
 
   setStatus(network) {

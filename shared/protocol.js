@@ -7,6 +7,9 @@ export const MAX_PLAYERS = 10;
 export const POSE_BYTES = 43; // flags u8 + 3 parts * (position 3 * i16 + quaternion 4 * i16)
 export const SNAPSHOT_HEADER = 5; // server time u32 + count u8
 export const SNAPSHOT_ENTRY = 2 + POSE_BYTES; // id u8 + pose age in ms u8 + pose
+export const VOICE = 255; // first byte of a voice message, whose rest is one piece of Opus; no pose or snapshot has it there
+export const MAX_VOICE = 500; // bytes
+export const VOICE_RANGE = 25; // meters
 const POSITION_SCALE = 500; // 2 mm steps, +-65 m
 const ROTATION_SCALE = 32767;
 

@@ -22,6 +22,8 @@ const values = {
   turn: TURNS.includes(saved.turn) ? saved.turn : 'snap',
   volume: saved.volume >= 0 && saved.volume <= 1 ? saved.volume : 0.7,
   haptics: saved.haptics !== false,
+  mic: saved.mic === true,
+  hear: saved.hear !== false, // other players' voices
   wear: cleanWear(saved.wear),
   save: typeof saved.save === 'string' ? saved.save : '', // the server's signed record of wins in the arena
   wins: 0, // what the server made of it
