@@ -34,7 +34,7 @@ export class Blast {
       const mesh = new Mesh(ball, new MeshBasicMaterial({ color: 0xffa53a, transparent: true, blending: AdditiveBlending, depthWrite: false, fog: false }));
       mesh.visible = false;
       scene.add(mesh);
-      return { mesh, age: Infinity, puffs: Array.from({ length: PUFFS }, () => ({ at: new Vector3(), v: new Vector3(), size: 1 })) };
+      return { mesh, age: Infinity, big: 1, puffs: Array.from({ length: PUFFS }, () => ({ at: new Vector3(), v: new Vector3(), size: 1 })) };
     });
   }
 
@@ -46,22 +46,23 @@ export class Blast {
     this.#shells.push({ mesh, v: new Vector3(...d).setLength(speed), owed: 0, age: 0 });
   }
 
-  boom(at) {
+  /** @param big 1 is a grenade */
+  boom(at, big = 1) {
     const center = new Vector3(...at), near = this.#shells.filter((x) => x.mesh.position.distanceTo(center) < 6);
     if (near.length) this.#remove(near[0]);
     const fire = this.fires[this.#next];
     this.#next = (this.#next + 1) % FIRES;
-    fire.age = 0;
+    Object.assign(fire, { age: 0, big });
     fire.mesh.position.copy(center);
     for (const p of fire.puffs) {
-      p.v.randomDirection().multiplyScalar(2 + Math.random() * 8);
+      p.v.randomDirection().multiplyScalar((2 + Math.random() * 8) * big);
       p.v.y = Math.abs(p.v.y);
       p.at.copy(center);
-      p.size = 0.3 + Math.random() * 0.6;
+      p.size = (0.3 + Math.random() * 0.6) * big;
     }
     this.sound.boom(center);
-    this.gore.scatter(center, UPWARD, 10, 7, { size: 0.03, tints: DIRT });
-    if (this.world.sphereCast(center.setY(center.y + 0.1), 0, DOWN, 1.5, hit)) this.gore.mark(hit.point, hit.normal, BLAST.radius * 0.7, { tint: SOOT });
+    if (big === 1) this.gore.scatter(center, UPWARD, 10, 7, { size: 0.03, tints: DIRT });
+    if (this.world.sphereCast(center.setY(center.y + 0.1), 0, DOWN, 1.5, hit)) this.gore.mark(hit.point, hit.normal, BLAST.radius * 0.7 * big, { tint: SOOT });
   }
 
   #remove(shell) {
@@ -83,7 +84,7 @@ export class Blast {
       fire.age += dt;
       const t = fire.age / FIRE_LIFE, life = Math.max(0, 1 - fire.age / SMOKE_LIFE);
       fire.mesh.visible = t < 1;
-      fire.mesh.scale.setScalar(BLAST.radius * 0.4 * Math.sqrt(Math.min(1, t)) + 0.01);
+      fire.mesh.scale.setScalar(BLAST.radius * 0.4 * fire.big * Math.sqrt(Math.min(1, t)) + 0.01);
       fire.mesh.material.opacity = Math.max(0, 1 - t);
       smoking = true;
       const cool = fire.age * 5;

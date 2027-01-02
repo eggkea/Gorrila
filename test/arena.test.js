@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import WebSocket from 'ws';
+import { groundHeight } from '../client/src/game/World.js';
 import { createGameServer } from '../server/index.js';
 import { dealWeapons } from '../server/modes.js';
 import { Referee } from '../server/referee.js';
@@ -9,7 +10,7 @@ import { Rooms } from '../server/rooms.js';
 import { Wins } from '../server/wins.js';
 import { ARENA, ARENA_Y, dealtAt } from '../shared/arena.js';
 import { ARENA_MS, ARM_MS, CHEER_MS, LOBBY_MS, SWORD_WINS } from '../shared/modes.js';
-import { CROWN, HAT, POSE_BYTES, writePose } from '../shared/protocol.js';
+import { CROWN, HATS, POSE_BYTES, writePose } from '../shared/protocol.js';
 import { MAX_HP, PART, RESPAWN_MS, WEAPONS } from '../shared/weapons.js';
 
 const referee = new Referee(), KEYS = ['a', 'b', 'c'].map((c) => c.repeat(20));
@@ -104,7 +105,7 @@ test('an arena round: arm in peace, fight, watch from the stands, the last one w
   const won = last('save', c);
   assert.deepEqual([won.wins, won.run, won.sword], [1, 1, false]);
   assert.equal(last('profile', a).player.wins, 1);
-  c.setProfile('C', 0, CROWN | HAT);
+  c.setProfile('C', 0, HATS);
   assert.ok(c.wear & CROWN, 'may wear the crown now');
   strike(c, a);
   run(CHEER_MS + 100);
@@ -171,4 +172,71 @@ test('nobody can write themselves a crown', async (t) => {
   ws.send(JSON.stringify({ t: 'join', room: 'KEEP', key: KEYS[0], save: token, wear: CROWN }));
   while (!inbox.some((m) => m.t === 'save')) await once(ws, 'message');
   assert.equal(inbox.find((m) => m.t === 'save').wins, 6, 'a restarted server believes its own signature');
+});
+
+test('starting over costs the arms of whoever asks, and nobody else anything', () => {
+  const { room, players: [a, b], t, run, say, stand, last } = arena(2);
+  say(a, { t: 'mode', mode: 'free' });
+  t.now += 4000;
+  stand(a, 10, 1, 4);
+  stand(b, 10.5, 1, 4);
+  say(a, { t: 'respawn' });
+  assert.deepEqual([a.body.dead, last('die').arms, last('die').by, a.kills], [true, true, a.id, 0]);
+  assert.deepEqual([b.body.hp, last('boom'), last('shove')], [MAX_HP, undefined, undefined], 'the neighbor is fine');
+  const died = last('die');
+  say(a, { t: 'respawn' });
+  assert.equal(last('die'), died, 'once is enough');
+  run(RESPAWN_MS + 100);
+  assert.deepEqual([a.body.dead, a.body.cuts, a.body.hp], [false, [0, 0], MAX_HP], 'then they are whole again');
+  a.body.held = { hand: 0, until: Infinity };
+  say(a, { t: 'respawn' });
+  assert.equal(a.body.dead, false, 'there is no way out of a monster\'s hand');
+  assert.equal(room.players.size, 2);
+});
+
+test('the spawner gun makes capuchins that walk, flee, die and make room', () => {
+  const { room, players: [a, b], t, run, say, stand, last } = arena(2), gun = WEAPONS.findIndex((w) => w.kind === 'spawn'), npcs = () => [...room.players.values()].filter((p) => p.npc);
+  say(a, { t: 'mode', mode: 'free' });
+  t.now += 4000;
+  const shoot = (d = [0, -0.5, 0.866]) => (stand(a, 10, groundHeight(10, 14) + 0.9, 14), (t.now += 700), say(a, { t: 'fire', w: gun, o: [10, groundHeight(10, 14) + 0.9, 14], d }));
+  shoot();
+  assert.equal(npcs().length, 0, 'not without the gun');
+  room.combat.give(a, gun, 1, [0, 0, 0, 1]);
+  shoot();
+  const [one] = npcs();
+  assert.ok(one && last('join').player.npc && !(one.wear & CROWN));
+  run(500);
+  const start = { ...one.lastHead };
+  for (let i = 0; i < 300; i++) {
+    run(100);
+    const { x, y, z } = one.lastHead, far = y - groundHeight(x, z);
+    assert.ok(far > 0.3, `in the ground at ${x}, ${y}, ${z}`);
+  }
+  assert.ok(Math.hypot(one.lastHead.x - start.x, one.lastHead.z - start.z) > 1, 'it wanders');
+
+  const { x, y, z } = one.lastHead, away = () => Math.hypot(one.lastHead.x - x, one.lastHead.z - z);
+  stand(b, x + 0.8, y, z);
+  say(b, { t: 'punch', to: one.id, hand: 0, part: PART.torso, at: [0, 0.1, -0.1], d: [-1, 0, 0], speed: 5 });
+  assert.equal(last('shove').id, one.id);
+  run(500);
+  assert.ok(away() > 0.8, 'it flies');
+  run(2000);
+  const gap = () => Math.hypot(one.lastHead.x - b.lastHead.x, one.lastHead.z - b.lastHead.z);
+  stand(b, one.lastHead.x + 0.5, one.lastHead.y, one.lastHead.z);
+  room.combat.damage(one, { by: b, part: PART.torso, amount: 10, at: [0, 0.1, -0.1], dir: [1, 0, 0] }, t.now);
+  run(2500);
+  assert.ok(gap() > 2, `it runs from who hurt it: ${gap()}`);
+  room.combat.damage(one, { by: b, part: PART.torso, amount: 1e6, at: [0, 0.1, -0.1], dir: [1, 0, 0] }, t.now);
+  run(100);
+  assert.deepEqual([npcs().length, last('leave').id, last('die').id], [0, one.id, one.id], 'dead ones do not come back');
+
+  for (let i = 0; i < 9; i++) shoot([Math.sin(i), -0.3, Math.cos(i)]);
+  assert.equal(npcs().length, 6, 'only so many at once');
+  say(a, { t: 'mode', mode: 'arena' });
+  run(LOBBY_MS + 200);
+  assert.deepEqual([room.round.zone, npcs().length, room.players.size], ['arena', 0, 2], 'rounds start without them');
+  room.combat.give(a, gun, 1, [0, 0, 0, 1]);
+  stand(a, a.place.spawn.x, ARENA_Y + 0.8, a.place.spawn.z);
+  say(a, { t: 'fire', w: gun, o: [a.lastHead.x, a.lastHead.y, a.lastHead.z], d: [0, -1, 0] });
+  assert.deepEqual([npcs().length, last('say').text], [0, 'Not during a round']);
 });

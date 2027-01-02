@@ -1,5 +1,5 @@
 import { CanvasTexture, Mesh, MeshBasicMaterial, PlaneGeometry, Quaternion, SphereGeometry, SRGBColorSpace, Vector3 } from 'three';
-import { ACCESSORIES, CROWN, HAT, bodyOf } from '../../../shared/protocol.js';
+import { ACCESSORIES, CROWN, HATS, bodyOf } from '../../../shared/protocol.js';
 import { MIRROR, STANDS, WARDROBE } from '../../../shared/wardrobe.js';
 import { crownFor } from '../player/crown.js';
 import { newPose } from '../player/Player.js';
@@ -23,9 +23,10 @@ export class Wardrobe {
   constructor(scene, onTake) {
     this.scene = scene;
     this.onTake = onTake;
-    this.items = STANDS.map(({ x, z, top }, i) => {
+    this.items = STANDS.map(({ x, z, top, turn }, i) => {
       const { geometry, material, middle, bottom } = accessories[ACCESSORIES[i]], item = new Mesh(geometry, material);
-      item.position.set(x - middle.x, top + FLOAT - bottom, z - middle.z);
+      item.rotation.y = turn;
+      item.position.set(-middle.x, 0, -middle.z).applyEuler(item.rotation).add(at.set(x, top + FLOAT - bottom, z));
       const center = new Vector3(x, top + FLOAT + middle.y - bottom, z);
       scene.add(item);
       return { item, center };
@@ -35,13 +36,15 @@ export class Wardrobe {
     for (const place of LAMPS) scene.add(Object.assign(new Mesh(lamp, glow), { name: 'lamp' }).translateX(place.x).translateY(place.y + 0.2).translateZ(place.z));
     const { hole } = WARDROBE, high = groundHeight(0, hole.from) + 3.12;
     scene.add(this.#sign('WARDROBE', 2.6, 0.5, [0, high, hole.from - 0.38]));
-    const label = (text, { x, z, top }) => {
-      const sign = this.#sign(text, 0.42, 0.081, [x, top - 0.1, z - 0.15]);
+    const label = (text, { x, z, top, turn }) => {
+      const sign = this.#sign(text, 0.42, 0.081, [x - 0.15 * Math.sin(turn), top - 0.1, z - 0.15 * Math.cos(turn)]);
+      sign.rotation.y += turn;
       scene.add(sign);
       return sign;
     };
-    ['SUNGLASSES', 'TOP HAT'].forEach((text, i) => label(text, STANDS[i]));
-    this.crownSigns = ['WIN THE ARENA', 'CROWN'].map((text) => label(text, STANDS[2]));
+    const crown = ACCESSORIES.indexOf('crown');
+    ['SUNGLASSES', 'TOP HAT', '', 'HALO', 'VIKING HELMET', 'HEADPHONES', 'MUSTACHE'].forEach((text, i) => i !== crown && label(text, STANDS[i]));
+    this.crownSigns = ['WIN THE ARENA', 'CROWN'].map((text) => label(text, STANDS[crown]));
 
     // The mirror is a window onto a copy of the player behind the wall. Drawn first: its backdrop, the copy, and then the
     // depth of the glass alone, which keeps the wall behind it from covering the copy.
@@ -91,7 +94,7 @@ export class Wardrobe {
   }
 
   #take(i, hand) {
-    const bit = 1 << i, { wear, wins } = settings.get(), other = { [HAT]: CROWN, [CROWN]: HAT }[bit] ?? 0; // one head, one hat
+    const bit = 1 << i, { wear, wins } = settings.get(), other = bit & HATS ? HATS & ~bit : 0;
     if (bit === CROWN && !wins) return;
     settings.set({ wear: (wear ^ bit) & ~(wear & bit ? 0 : other) });
     this.onTake(hand, this.items[i].center);

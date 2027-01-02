@@ -90,7 +90,7 @@ export class Game {
     this.powers = {}; // what the server lets this player do beyond the rules
     this.thrown = 0; // seconds left in which hitting something hurts
     this.remotes = new Map(); // id -> { model, tag, player, flags, pose, dead, velocity }
-    this.vrMenu = new VRMenu(this.rig, this.network, this.round, { stop: () => this.#stopMode(), respawn: () => this.respawn(), exit: () => renderer.xr.getSession()?.end() });
+    this.vrMenu = new VRMenu(this.rig, this.network, this.round, { stop: () => this.#stopMode(), respawn: () => this.#giveUp(), exit: () => renderer.xr.getSession()?.end() });
 
     settings.onChange((s, changed) => {
       if ('volume' in changed) this.sound.setVolume(s.volume);
@@ -103,7 +103,7 @@ export class Game {
     });
     addEventListener('keydown', (e) => {
       if (!this.desktop.locked || e.repeat) return;
-      if (e.code === 'KeyR') this.respawn();
+      if (e.code === 'KeyR') this.#giveUp();
       if (e.code === 'KeyQ') this.claws.ability();
       if (e.code === 'KeyM') this.#panel();
       if (/^Digit[1-9]$/.test(e.code)) this.round.pick(Number(e.code.at(-1)) - 1);
@@ -165,6 +165,12 @@ export class Game {
     if (this.dead || this.claws.held.has(this.network.id)) return;
     this.lastRespawn = performance.now();
     this.player.respawn();
+  }
+
+  /** The player asks to start over, which costs their arms. Monsters, and whoever plays offline, just go back. */
+  #giveUp() {
+    if (this.dead || this.claws.held.has(this.network.id)) return;
+    if (this.role === 'monster' || !this.network.send({ t: 'respawn' })) this.respawn();
   }
 
   /** Ask the server for another room. Without a connection there is nobody to ask. */
@@ -606,7 +612,8 @@ export class Game {
     this.claws.onThrow(msg);
     const body = this.#body(msg.id);
     if (body) {
-      this.gore[msg.burst ? 'burst' : 'die'](body.model, { dir: new Vector3(...msg.d), part: msg.part, velocity: body.velocity, fire: msg.fire });
+      if (msg.arms) for (const x of [-0.3, 0.3]) this.blast.boom(body.model.toWorld(x < 0 ? PART.armL : PART.armR, new Vector3(x, 0.22, 0.04)).toArray(), 0.25);
+      this.gore[msg.burst || msg.arms ? 'burst' : 'die'](body.model, { dir: new Vector3(...msg.d), part: msg.part, velocity: body.velocity, fire: msg.fire, arms: msg.arms });
       body.model.visible = false;
       if (msg.fire) this.blast.boom(body.pose.parts[0].p.toArray());
       if (msg.fire) this.flames.burst(body.pose.parts[0].p);
@@ -617,7 +624,8 @@ export class Game {
       this.weapons.drop(1);
       this.dead = true;
       this.respawnAt = performance.now() + RESPAWN_MS;
-      this.hud.say(msg.by === null ? 'You bled out' : self ? 'You blew yourself up' : `${this.#nameOf(msg.by)} ${did} you`, 5);
+      if (msg.arms) for (const hand of [0, 1]) this.pulse(hand, 1, 250);
+      this.hud.say(msg.by === null ? 'You bled out' : msg.arms ? 'Your arms exploded' : self ? 'You blew yourself up' : `${this.#nameOf(msg.by)} ${did} you`, 5);
       this.bleeding = [];
       this.hud.bleeding = this.thrown = 0;
     } else {
@@ -626,7 +634,7 @@ export class Game {
       remote.dead = true;
       remote.tag.visible = false;
       const count = msg.by === this.network.id ? ` (${msg.kills})` : '';
-      this.hud.say(msg.by === null ? `${remote.player.name} bled out` : `${this.#nameOf(msg.by)} ${self ? 'did not let go in time' : `${did} ${remote.player.name}${count}`}`);
+      this.hud.say(msg.by === null ? `${remote.player.name} bled out` : msg.arms ? `${remote.player.name}'s arms exploded` : `${this.#nameOf(msg.by)} ${self ? 'did not let go in time' : `${did} ${remote.player.name}${count}`}`);
     }
   }
 

@@ -6,15 +6,22 @@ const METALS = [0x7a4a24, 0x9a6530, 0xa9adb5, 0xd3d8e2, 0xd79a24, 0xffbf2e]; // 
 const made = new Map();
 
 /** A part in one color. Values above 1 look as if they glow. */
-function part(geometry, color, glow = 1, at = null) {
+export function part(geometry, color, glow = 1, at = null) {
   const g = geometry.index ? geometry.toNonIndexed() : geometry, n = g.getAttribute('position').count, c = new Color(color).multiplyScalar(glow);
   g.setAttribute('color', new BufferAttribute(new Float32Array(Array.from({ length: n * 3 }, (_, i) => [c.r, c.g, c.b][i % 3])), 3));
   g.deleteAttribute('uv');
   return at ? g.translate(...at) : g;
 }
 
+/** Parts as one accessory: { geometry, middle, bottom }. */
+export function finish(parts) {
+  const geometry = mergeGeometries(parts);
+  geometry.computeBoundingBox();
+  return { geometry, middle: geometry.boundingBox.getCenter(new Vector3()), bottom: geometry.boundingBox.min.y };
+}
+
 /**
- * The crown after this many wins, around the joint of the head: { geometry, middle, bottom }. Every win adds something:
+ * The crown after this many wins, around the joint of the head. Every win adds something:
  * better metal and taller points first, then pearls, rubies, more points, sapphires, a velvet cap with arches, and from
  * the tenth on glowing shards that float above it, one more each time, in another color.
  */
@@ -45,9 +52,7 @@ export function crownFor(wins) {
     const [x, z] = around(i, shards, RADIUS + 0.035), shard = new OctahedronGeometry(0.013).scale(0.7, 1.9, 0.7);
     parts.push(part(shard, new Color().setHSL((0.55 + level * 0.13 + (level > 21 ? i / shards : 0)) % 1, 1, 0.55), 2.2, [x, top + 0.085 + (i % 2) * 0.022, z]));
   }
-  const geometry = mergeGeometries(parts);
-  geometry.computeBoundingBox();
-  const crown = { geometry, middle: geometry.boundingBox.getCenter(new Vector3()), bottom: geometry.boundingBox.min.y };
+  const crown = finish(parts);
   made.set(level, crown);
   return crown;
 }

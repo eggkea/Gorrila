@@ -123,6 +123,7 @@ export class Round {
 
   #start(now) {
     const players = this.#humans;
+    this.room.crowd.clear();
     if (this.mode === 'monster') {
       const choice = pick(players.filter((p) => p.id !== this.#before)) ?? players[0];
       this.#before = choice.id;

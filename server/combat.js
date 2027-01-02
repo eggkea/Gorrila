@@ -44,6 +44,7 @@ export class Combat {
     else if (msg.t === 'hit') this.#hit(player, msg, now);
     else if (msg.t === 'punch') this.#punch(player, msg, now);
     else if (msg.t === 'patch') this.#patch(player, msg);
+    else if (msg.t === 'respawn') this.#giveUp(player, now);
   }
 
   #held(player, index) {
@@ -112,12 +113,16 @@ export class Combat {
 
   #fire(player, msg, now) {
     const weapon = WEAPONS[msg.w], from = vector(msg.o, 100), d = vector(msg.d, 1.01), { body } = player;
-    if (!this.#held(player, msg.w) || !['auto', 'semi', 'launch'].includes(weapon.kind) || !from || !d || body.dead || now < body.nextShot) return;
+    if (!this.#held(player, msg.w) || !['auto', 'semi', 'launch', 'spawn'].includes(weapon.kind) || !from || !d || body.dead || now < body.nextShot) return;
     const start = { x: from[0], y: from[1], z: from[2] };
     if (this.room.referee?.shot(player, start, now) === false) return void (body.shot = null);
     body.shot = { from: start, d };
     body.nextShot = Math.max(now, body.nextShot + weapon.interval * TIMING_SLACK) + weapon.interval * TIMING_SLACK;
     body.shots = weapon.kind === 'launch' ? 0 : weapon.pellets; // each shot can land this many hits
+    if (weapon.kind === 'spawn') {
+      if (this.room.round.phase !== 'lobby') return send(player.socket, { t: 'say', text: 'Not during a round' });
+      this.room.crowd.spawn(from, d, now);
+    }
     if (weapon.kind === 'launch') this.#shells.push({ at: new Vector3(...from), v: new Vector3(...d).setLength(weapon.speed), by: player.id, owed: 0, until: now + SHELL_LIFE });
     this.room.broadcast({ t: 'fire', id: player.id, w: msg.w, o: from, d }, player);
   }
@@ -152,7 +157,7 @@ export class Combat {
   /** An empty hand that meets somebody: a monster's tears them apart, a capuchin's knocks them back. */
   #punch(player, msg, now) {
     const target = this.room.players.get(msg.to), { body, place } = player, { hand, part } = msg, at = vector(msg.at, 3), dir = vector(msg.d, 1.01), monster = player.role === 'monster';
-    if (!target || target === player || target.npc || target.role === 'monster' || !at || !dir || (hand !== 0 && hand !== 1) || !Object.values(PART).includes(part)) return;
+    if (!target || target === player || target.role === 'monster' || !at || !dir || (hand !== 0 && hand !== 1) || !Object.values(PART).includes(part)) return;
     if (body.dead || body.held || body.cuts[hand] || now < body.nextPunch[hand] || !player.lastHead || !target.lastHead || target.body.dead || now < target.body.safeUntil) return;
     if (this.weapons.some((w) => w.holder === player.id && w.hand === hand) || (monster && this.room.round.monster.grips[hand] >= 0)) return;
     if (distance(player.lastHands[hand], target.lastHead) > PUNCH_REACH * place.scale + REACH_SLACK || this.room.referee?.reaches(player, target) === false) return;
@@ -166,7 +171,7 @@ export class Combat {
 
   /** Send somebody flying. Their own client does the flying. */
   #shove(target, v, now) {
-    if (target.npc || target.body.dead || target.body.held || target.powers.god || target.role === 'monster') return;
+    if (target.body.dead || target.body.held || target.powers.god || target.role === 'monster' || (target.npc && !this.room.crowd.push(target, v))) return;
     target.body.shovedUntil = now + 1500;
     this.room.broadcast({ t: 'shove', id: target.id, v: v.map((n) => Math.round(n * 100) / 100) });
   }
@@ -243,7 +248,7 @@ export class Combat {
       victim.wounds.push({ id: wound, at: cut.plane, arm, rate: STUMP_BLEED, until: Infinity });
     }
     this.room.broadcast({ t: 'hit', to: target.id, by: by?.id ?? null, w: weapon, part, at, d: dir, hp: Math.ceil(victim.hp), cut, blunt, n: count, plane, wound });
-    if (victim.hp <= 0) this.#kill(target, dir, part, now, burst, fire);
+    if (victim.hp <= 0) this.#kill(target, dir, part, now, { burst, fire });
   }
 
   /** A band-aid on one wound, your own or someone else's. */
@@ -259,13 +264,21 @@ export class Combat {
     this.#sendHome(index);
   }
 
-  #kill(target, dir, part, now, burst = false, fire = false) {
+  /** Starting over costs both arms, and with them everything else. Nobody near is hurt. Monsters just go back to where they started. */
+  #giveUp(player, now) {
+    const { body } = player;
+    if (body.dead || body.held || player.role === 'monster') return;
+    body.attacker = player.id;
+    this.#kill(player, [0, 1, 0], PART.torso, now, { arms: true });
+  }
+
+  #kill(target, dir, part, now, { burst = false, fire = false, arms = false } = {}) {
     const { body } = target;
     body.dead = true;
     body.respawnAt = now + RESPAWN_MS;
     const killer = this.room.players.get(body.attacker);
     if (killer && killer !== target) killer.kills++;
-    this.room.broadcast({ t: 'die', id: target.id, by: killer?.id ?? null, kills: killer?.kills ?? 0, d: dir, part, burst, fire });
+    this.room.broadcast({ t: 'die', id: target.id, by: killer?.id ?? null, kills: killer?.kills ?? 0, d: dir, part, burst, fire, arms });
     this.room.round.onDeath(target, now);
   }
 

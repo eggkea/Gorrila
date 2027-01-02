@@ -175,8 +175,12 @@ export class Gore {
     this.#body(corpse, { velocity, kick: dir.clone().multiplyScalar(3.2), kicked: part }, bleeds, true);
   }
 
-  /** Nothing left in one piece: head, arms and both halves of the body fly in all directions, and so does what was inside. */
-  burst(model, { dir, velocity, fire = false }) {
+  /**
+   * Nothing left in one piece: head, arms and both halves of the body fly in all directions, and so does what was inside.
+   * With `arms` only those fly, and the rest drops.
+   */
+  burst(model, { dir, velocity, fire = false, arms = false }) {
+    const bleeds = this.wounded.get(model) ?? [];
     this.wounded.delete(model);
     const rump = model.copy(), chest = model.toWorld(PART.torso, new Vector3(0, 0.12, 0)), way = new Vector3();
     const fling = (piece, from, bleeds) => {
@@ -187,12 +191,16 @@ export class Gore {
       if (fire) this.bodies.at(-1).burning = rand(3, 5);
     };
     for (const [part, at, beyond, flesh] of SEAMS) {
-      if (rump.hidden(u.fromArray(beyond))) continue; // lost before
+      if ((arms && part < PART.armL) || rump.hidden(u.fromArray(beyond))) continue; // lost before
       const cut = straightCut(part, at), stump = stumpOf(cut), piece = rump.copy(cut);
       rump.cut(cut);
       if (flesh) piece.fill(part, new Vector3(...beyond), flesh, this.lump, this.flesh);
       fling(piece, model.toWorld(part, new Vector3(...beyond)), [{ ...stump, out: stump.out.clone().negate(), left: 3 }]);
+      if (!arms) continue;
+      this.spray(model.toWorld(part, new Vector3(...at)), way, 22, 4, { size: 0.01, meat: 6 });
+      if (Math.abs(at[0]) < 0.3) bleeds.push({ ...stump, left: BLEED_TIME }); // the shoulder
     }
+    if (arms) return this.#body(rump, { velocity, kick: new Vector3(0, 1.5, 0), kicked: PART.torso }, bleeds, true);
     fling(rump, chest, []);
     for (let i = 0; i < 8; i++) {
       way.randomDirection().setY(Math.abs(way.y)).addScaledVector(dir, 0.4);

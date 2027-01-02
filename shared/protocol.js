@@ -54,8 +54,9 @@ export const cleanName = (s) =>
 
 export const cleanRoom = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || 'PUBLIC';
 
-export const ACCESSORIES = ['glasses', 'tophat', 'crown']; // a player wears a set of them, one bit each; the crown has to be won
-export const HAT = 2, CROWN = 4; // bits that share a head
+export const ACCESSORIES = ['glasses', 'tophat', 'crown', 'halo', 'helmet', 'headphones', 'mustache']; // a player wears a set of them, one bit each
+export const CROWN = 4; // the one that has to be won
+export const HATS = 2 | CROWN | 8 | 16; // only one of these fits on a head
 export const cleanWear = (n) => (Number.isInteger(n) ? n & (2 ** ACCESSORIES.length - 1) : 0);
 
 export const cleanColor = (c) => (SKINS.includes(c) || (Number.isInteger(c) && c >= 0 && c <= 0xffffff) ? c : COLORS[0]);

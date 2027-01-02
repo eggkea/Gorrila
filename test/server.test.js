@@ -77,7 +77,7 @@ class Client {
 
 test('players see each other join, move, change profile and leave', async (t) => {
   const port = await serve(t, { root: process.cwd() });
-  const a = new Client(port, { room: 'test', name: 'Ada', color: 0x112233, wear: 9 });
+  const a = new Client(port, { room: 'test', name: 'Ada', color: 0x112233, wear: 129 });
   await a.until('welcome');
   const b = new Client(port, { room: 'TEST', name: 'Bo', color: -5 });
   const welcome = await b.until('welcome');
@@ -431,7 +431,7 @@ test('explosions: grenades after their fuse, rounds on impact, by distance', asy
 test('forms: skins are colors, monsters come first', () => {
   assert.deepEqual([GOLDEN, CRYSTAL, 0xffffff].map(cleanColor), [GOLDEN, CRYSTAL, 0xffffff]);
   assert.equal(cleanColor(CRYSTAL + 1), COLORS[0]);
-  assert.equal(cleanWear(255), 7);
+  assert.equal(cleanWear(255), 127);
   assert.deepEqual([[null, GOLDEN], [null, CRYSTAL], [null, 5], ['boss', GOLDEN]].map(([kind, color]) => bodyOf({ kind, color })), ['golden', 'glass', 'gorilla', 'boss']);
 });
 

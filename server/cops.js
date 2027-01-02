@@ -3,7 +3,8 @@ import { COP_SPAWNS, EDGES, NODES, PRISON_Y, clear } from '../shared/prison.js';
 import { writePose } from '../shared/protocol.js';
 import { newPose } from './players.js';
 
-const HEAD = 0.8, SPEED = 3, CHASE = 3.7; // meters, meters per second
+export const HEAD = 0.8; // above the floor
+const SPEED = 3, CHASE = 3.7; // meters, meters per second
 const SIGHT = 21, NIGHT_SIGHT = 4.5, CLOSE = 3.5;
 const HALF_VIEW = Math.PI / 2.6;
 const REACTION = 650, MEMORY = 9000;
@@ -14,9 +15,23 @@ const GUN_AIM = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2]; // barrel along the fingers
 const rand = (a, b) => a + Math.random() * (b - a);
 const flat = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
 const angleTo = (a, b) => Math.atan2(-(b[0] - a[0]), -(b[2] - a[2]));
-const turnBetween = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+export const turnBetween = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 const list = ({ x, y, z }) => [x, y, z];
 const pose = newPose();
+
+/** Put a computer-controlled player somewhere. parts: [right, up, ahead, tilt] of head and hands, from the point on the floor below them. */
+export function holdPose(player, [x, y, z], yaw, parts, flags, now) {
+  const sin = Math.sin(yaw), cos = Math.cos(yaw), a = Math.sin(yaw / 2), b = Math.cos(yaw / 2);
+  parts.forEach(([right, up, ahead, tilt], i) => {
+    const part = pose.parts[i], c = Math.sin(tilt / 2), d = Math.cos(tilt / 2);
+    Object.assign(part.p, { x: x + cos * right - sin * ahead, y: y + up, z: z - sin * right - cos * ahead });
+    Object.assign(part.q, { x: b * c, y: a * d, z: -a * c, w: b * d });
+  });
+  pose.flags = flags;
+  writePose(new DataView(player.pose.buffer, player.pose.byteOffset, player.pose.length), 0, pose);
+  const [head, ...hands] = pose.parts.map((part) => ({ ...part.p }));
+  Object.assign(player, { lastHead: head, lastHands: hands, headYaw: yaw, poseTime: now, fresh: true });
+}
 
 /** Shortest way through the corners the cops know, as points ending at `to`. */
 export function route(from, to) {
@@ -125,22 +140,12 @@ export class Cops {
   }
 
   #pose(cop, now) {
-    const { player, at, yaw, pitch } = cop, sin = Math.sin(yaw), cos = Math.cos(yaw), swing = Math.sin(cop.step * Math.PI * 2);
-    const put = (part, right, up, ahead, tilt) => {
-      const p = pose.parts[part], a = Math.sin(yaw / 2), b = Math.cos(yaw / 2), c = Math.sin(tilt / 2), d = Math.cos(tilt / 2);
-      Object.assign(p.p, { x: at[0] + cos * right - sin * ahead, y: PRISON_Y + up, z: at[2] - sin * right - cos * ahead });
-      Object.assign(p.q, { x: b * c, y: a * d, z: -a * c, w: b * d });
-    };
-    put(0, 0, HEAD + 0.03 * Math.abs(swing), 0, pitch * 0.7);
-    put(1, -0.26, 0.09 + 0.12 * Math.max(0, Math.cos(cop.step * Math.PI * 2)), 0.1 + 0.3 * swing, Math.PI / 2);
-    put(2, 0.16, HEAD - 0.2 + Math.sin(pitch) * 0.45, 0.45 * Math.cos(pitch), pitch + Math.PI / 2);
-    pose.flags = swing < 0 ? 1 : 0;
-    writePose(new DataView(player.pose.buffer, player.pose.byteOffset, player.pose.length), 0, pose);
-    player.lastHead = { ...pose.parts[0].p };
-    player.lastHands = [{ ...pose.parts[1].p }, { ...pose.parts[2].p }];
-    player.headYaw = yaw;
-    player.poseTime = now;
-    player.fresh = true;
+    const { player, at, yaw, pitch, step } = cop, swing = Math.sin(step * Math.PI * 2);
+    holdPose(player, [at[0], PRISON_Y, at[2]], yaw, [
+      [0, HEAD + 0.03 * Math.abs(swing), 0, pitch * 0.7],
+      [-0.26, 0.09 + 0.12 * Math.max(0, Math.cos(step * Math.PI * 2)), 0.1 + 0.3 * swing, Math.PI / 2],
+      [0.16, HEAD - 0.2 + Math.sin(pitch) * 0.45, 0.45 * Math.cos(pitch), pitch + Math.PI / 2],
+    ], swing < 0 ? 1 : 0, now);
   }
 
   #shoot(cop, target, far, now, night) {

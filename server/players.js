@@ -73,8 +73,8 @@ export class Player {
 
 
   get info() {
-    const { id, name, color, wear, kills, role, kind, save: { wins } } = this;
-    return { id, name, color, wear, wins, kills, role, kind, cuts: this.body.cuts, dead: this.body.dead };
+    const { id, name, color, wear, kills, role, kind, npc, save: { wins } } = this;
+    return { id, name, color, wear, wins, kills, role, kind, cuts: this.body.cuts, dead: this.body.dead, ...(npc && { npc }) };
   }
 
   /** The server moves this player: nothing else counts until they are there. */

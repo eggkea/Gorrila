@@ -364,7 +364,7 @@ export class Weapons {
     dir.set(0, 0, -1).applyQuaternion(view ? view.q : item.q);
     if (!view) from.addScaledVector(lift.set(0, 1, 0).applyQuaternion(item.q), this.muzzles[w].y);
     network.send({ t: 'fire', w, o: round(from), d: round(dir) });
-    if (weapon.kind === 'launch') {
+    if (weapon.kind === 'launch' || weapon.kind === 'spawn') {
       this.#shotEffects(w, from, [dir]);
       item.kick = 1.6;
       return this.game.pulse(i, 1, 90);
@@ -401,7 +401,7 @@ export class Weapons {
     shots.forEach((shot, n) => {
       ray.set(origin, shot);
       const wall = this.world.bvh.raycastFirst(ray, FrontSide), end = p.copy(origin).addScaledVector(shot, wall?.distance ?? 60);
-      if (wall && !flesh) this.game.gore.bulletHole(wall.point, wall.face.normal);
+      if (wall && !flesh && WEAPONS[w].kind !== 'spawn') this.game.gore.bulletHole(wall.point, wall.face.normal);
       if (n > 3) return;
       const t = this.tracers[this.nextTracer];
       this.nextTracer = (this.nextTracer + 1) % TRACERS;

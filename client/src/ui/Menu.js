@@ -4,7 +4,7 @@ import { settings } from '../settings.js';
 const $ = (id) => document.getElementById(id);
 
 export function statusText({ status, room, players }) {
-  const n = players.size + 1;
+  const n = [...players.values()].filter((p) => !p.npc).length + 1;
   return {
     offline: 'Offline: you can still play solo',
     connecting: 'Connecting…',

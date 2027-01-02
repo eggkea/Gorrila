@@ -11,6 +11,7 @@ import { comesOff, partAt, takes } from '../../../shared/cuts.js';
 import { ACCESSORIES, CRYSTAL, GOLDEN, plainColor } from '../../../shared/protocol.js';
 import { MAX_WOUNDS, PART } from '../../../shared/weapons.js';
 import { crownFor } from './crown.js';
+import { extras } from './extras.js';
 import { headingOf } from './Player.js';
 import { MAX_CUTS, damageable } from './damageShader.js';
 import { solidOf } from './solid.js';
@@ -86,9 +87,10 @@ export async function loadPlayerModels() {
   const files = {}; // two skins share one
   await Promise.all(Object.entries(KINDS).map(async ([kind, spec]) => (assets[kind] = prepare(kind, spec, (await (files[spec.url] ??= new GLTFLoader().loadAsync(spec.url))).scene))));
   const { scene } = await worn, material = new MeshPhongMaterial({ vertexColors: true, shininess: 90, specular: 0x777777, side: DoubleSide });
+  const made = { crown: crownFor(1), ...extras };
   for (const name of ACCESSORIES) {
-    if (name === 'crown') {
-      accessories.crown = { ...crownFor(1), material };
+    if (made[name]) {
+      accessories[name] = { ...made[name], material };
       continue;
     }
     const { x, y, z } = assets.gorilla.pivots.head, geometry = scene.getObjectByName(name).geometry.translate(-x, -y, -z);

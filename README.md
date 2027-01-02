@@ -1,6 +1,6 @@
 # Gorilla VR
 
-A multiplayer VR game that runs in the browser. You have no legs and no joystick movement: you run, jump and climb by pushing your hands against the world. Everyone starts in a hollow stump ringed with 33 weapons in a gloomy forest with three army posts. The fighting is bloody: blades cut bodies exactly where they pass, wounds bleed until someone puts a band-aid on them, bodies go limp. Built with Three.js and WebXR for Meta Quest 2 and 3, with a small Node.js WebSocket server.
+A multiplayer VR game that runs in the browser. You have no legs and no joystick movement: you run, jump and climb by pushing your hands against the world. Everyone starts in a hollow stump ringed with 34 weapons in a gloomy forest with three army posts. The fighting is bloody: blades cut bodies exactly where they pass, wounds bleed until someone puts a band-aid on them, bodies go limp. Built with Three.js and WebXR for Meta Quest 2 and 3, with a small Node.js WebSocket server.
 
 ## Run it
 
@@ -51,9 +51,11 @@ Then open `http://localhost:5173` in the Quest Browser.
 | Change room | Poke the keys of the computer in the stump | Click its keys |
 | Turn | Right thumbstick | Mouse |
 | Menu | A, B, X or Y | `Esc` |
-| Respawn | In the menu | `R` |
+| Respawn (your arms explode, and nobody else gets hurt) | In the menu | `R` |
 
-The wardrobe is under the meadow: follow the sign down the ramp in front of the stump. It has sunglasses, a top hat, a mirror, and a crown for whoever won in the arena. Everyone sees what you wear, and your browser remembers it.
+The wardrobe is under the meadow: follow the sign down the ramp in front of the stump. It has sunglasses, a top hat, a halo, a viking helmet, headphones, a mustache, a mirror, and a crown for whoever won in the arena. Only one thing fits on top of a head. Everyone sees what you wear, and your browser remembers it.
+The NPC spawner, the orange gun with a banana in it, shoots capuchins: up to 6 at once, which wander about and run from whoever hurts them. They disappear when a round starts.
+
 A capuchin's punch only knocks others back; a monster's punch tears them to pieces, and so do grenades and the grenade launcher within 4.5 meters. Explosions hurt and throw players up to 8 meters away, including whoever caused them. More grenades lie on the tables of the army posts.
 
 Golden and crystal, the last two colors in the menu, are bodies of their own.
@@ -103,7 +105,7 @@ client/src/game/Claws.js        what monsters do
 client/src/game/Scope.js        magnified view in scopes
 client/src/game/Computer.js     the room computer in the stump
 client/src/game/Wardrobe.js     accessories on their stands, and the mirror
-client/src/player/crown.js      the crown after so many wins; hands.js is how hands are held
+client/src/player/crown.js      the crown after so many wins; extras.js has the other home-made accessories, hands.js is how hands are held
 client/src/player/              local player, VR and desktop input, player model, arm solving
 client/src/player/damageShader.js  the inside of bodies, drawn only where one is open
 client/src/multiplayer/         connection, interpolation
@@ -111,6 +113,7 @@ client/src/ui/                  page menu and in-VR menu
 server/                         HTTP, rooms, weapons and damage, rounds (modes.js), AI cops (cops.js)
 server/referee.js               the anticheat: checks moves and shots against the real map
 server/bans.js, admin.js        who may not play with others, and who decides that
+server/crowd.js                 capuchins out of the spawner gun
 server/wins.js                  wins in the arena, and the signed record of them
 shared/wardrobe.js              where the room under the meadow is
 shared/modes.js                 times, health and abilities of the game modes

@@ -46,6 +46,7 @@ export const WEAPONS = [
   { ...melee('BoxingGlove', 'Boxing Glove', 38, 260, true), fist: true },
   { ...gun('GrenadeLauncher', 'Grenade Launcher', 'launch', 0, 1100, 0), speed: 27 }, // meters per second
   grenade,
+  gun('Spawner', 'NPC Spawner', 'spawn', 0, 600, 0), // every shot is another capuchin
   // The ones above wait around the stump, the ones below lie on tables.
   ...Array(8).fill(bandage),
   ...Array(6).fill(grenade),

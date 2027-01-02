@@ -1,5 +1,6 @@
 import { MAX_PLAYERS, SNAPSHOT_ENTRY, SNAPSHOT_HEADER, cleanRoom } from '../shared/protocol.js';
 import { Combat } from './combat.js';
+import { Crowd } from './crowd.js';
 import { Round } from './modes.js';
 import { Player } from './players.js';
 
@@ -48,6 +49,7 @@ export class Rooms {
     for (const room of this.rooms.values()) {
       room.combat.tick(now);
       room.round.tick(now);
+      room.crowd.tick(now);
       room.sendSnapshot(now);
     }
   }
@@ -63,6 +65,7 @@ class Room {
   players = new Map();
   combat = new Combat(this);
   round = new Round(this);
+  crowd = new Crowd(this);
 
   constructor(name, referee, key = name) {
     this.name = name;
@@ -83,8 +86,8 @@ class Room {
   }
 
   /** A player without a person behind it. */
-  addNpc(name, role) {
-    const npc = new Player(this.#freeId, { readyState: 0 }, { name });
+  addNpc(name, role, looks) {
+    const npc = new Player(this.#freeId, { readyState: 0 }, { name, ...looks });
     Object.assign(npc, { npc: true, role });
     this.broadcast({ t: 'join', player: npc.info });
     this.players.set(npc.id, npc);
